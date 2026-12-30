@@ -32,6 +32,14 @@ jobs:
           sed -i 's/manifestPlaceholders\["appLabel"\] = "Project Diva Future Tone"/manifestPlaceholders["appLabel"] = "Diva FT (Mod Test)"/' app/build.gradle.kts
           grep -n 'org.comfy.port.mod' app/build.gradle.kts
 
+      # The download folder for 32-bit ARM is called "arm", not "armeabi".
+      # The build still checks each file's SHA-256 after downloading it.
+      - name: Fix the ANGLE download address
+        working-directory: AndroidPort
+        run: |
+          sed -i "s/substringBefore('-')\$/substringBefore('-').replace(\"armeabi\", \"arm\")/" app/build.gradle.kts
+          grep -n 'replace("armeabi", "arm")' app/build.gradle.kts
+
       - name: Build APK
         working-directory: AndroidPort
         run: bash ./gradlew :app:assembleRelease --no-daemon --stacktrace

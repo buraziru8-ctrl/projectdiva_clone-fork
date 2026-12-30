@@ -1,0 +1,43 @@
+name: Android build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install CMake used by the project
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "cmake;3.22.1" "platforms;android-35"
+
+      # Gives the test build its own app ID, so it installs next to the original
+      # game instead of replacing it.
+      - name: Make a separate test app
+        working-directory: AndroidPort
+        run: |
+          sed -i 's/applicationId = "org.comfy.port"/applicationId = "org.comfy.port.mod"/' app/build.gradle.kts
+          sed -i 's/manifestPlaceholders\["appLabel"\] = "Project Diva Future Tone"/manifestPlaceholders["appLabel"] = "Diva FT (Mod Test)"/' app/build.gradle.kts
+          grep -n 'org.comfy.port.mod' app/build.gradle.kts
+
+      - name: Build APK
+        working-directory: AndroidPort
+        run: bash ./gradlew :app:assembleRelease --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DivaFT-mod-test
+          path: AndroidPort/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error

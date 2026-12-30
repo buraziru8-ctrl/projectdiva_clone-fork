@@ -1,0 +1,277 @@
+diff --git a/AndroidPort/app/src/main/cpp/GameJni.cpp b/AndroidPort/app/src/main/cpp/GameJni.cpp
+index 6cd3447..bf9559c 100644
+--- a/AndroidPort/app/src/main/cpp/GameJni.cpp
++++ b/AndroidPort/app/src/main/cpp/GameJni.cpp
+@@ -1969,6 +1969,8 @@ Java_org_comfy_port_MainActivity_renderDrawFrame(JNIEnv*, jobject, jboolean draw
+                 pv3d.SetTextureQuality(texQNow);
+                 pv3d.SetRomRoots(loadRomRoots);
+                 pv3d.SetModuleOverrides(loadOverrides);
++                if (!loadCacheBase.empty())
++                    pv3d.SetEffectReportFile(loadCacheBase + "/particle_log.txt");
+                 if (!pv3d.LoadPV(loadPvId, loadRoot, loadChart))
+                     __android_log_print(ANDROID_LOG_WARN, "ComfyGame", "3D LoadPV(%d) failed: %s", loadPvId, pv3d.LastError().c_str());
+                 else
+diff --git a/PortableDsc/src/Diva3DPvPlayer.cpp b/PortableDsc/src/Diva3DPvPlayer.cpp
+index 1a63845..bd2b595 100644
+--- a/PortableDsc/src/Diva3DPvPlayer.cpp
++++ b/PortableDsc/src/Diva3DPvPlayer.cpp
+@@ -21,6 +21,7 @@
+ #include "MobileStageVideo.h"
+ #endif
+ #include "Diva3DRenderer.h"
++#include "GlitterFile.h"
+ #include "DivaA3DC.h"
+ #include "DivaMotion.h"
+ #include "DivaSkinBlocks.h"
+@@ -268,6 +269,9 @@ namespace Comfy::Diva3D
+ 			i32 nprType = 0;
+ 			std::vector<std::string> auth3dList;
+ 			std::vector<i32> auth3dFrameList;
++			std::vector<std::string> effectFiles;
++			std::vector<std::string> playEffects;
++			std::vector<std::string> stopEffects;
+ 		};
+ 
+ 		struct PvFieldEvent  { double dscSec = 0.0; int fieldId = 1; };
+@@ -323,6 +327,8 @@ namespace Comfy::Diva3D
+ 		bool forceMegaMix = false;
+         bool toonProfileLoaded = false;
+ 		bool glInitialized = false;
++		std::string effectReportPath;
++		void WriteEffectReport(int pvId) const;
+ 		bool loaded = false;
+ 		int currentPvId = -1;
+ 		std::string lastError;
+@@ -1034,6 +1040,21 @@ namespace Comfy::Diva3D
+ 								else if (sub=="light_frame") fld.lightFrame=std::atoi(val.c_str());
+ 								else if (sub == "light") fld.light = val;
+ 								else if (sub == "npr_type") fld.nprType = std::atoi(val.c_str());
++								else if (sub.rfind("effect_rs_list.", 0) == 0 || sub.rfind("play_eff_list.", 0) == 0 || sub.rfind("stop_eff_list.", 0) == 0)
++								{
++									const auto dot2 = sub.find('.');
++									const std::string number = sub.substr(dot2 + 1);
++									if (!number.empty() && number != "length")
++									{
++										const size_t idx = static_cast<size_t>(std::atoi(number.c_str()));
++										auto& list = sub[0] == 'e' ? fld.effectFiles : sub[0] == 'p' ? fld.playEffects : fld.stopEffects;
++										if (idx < 64)
++										{
++											if (list.size() <= idx) list.resize(idx + 1);
++											list[idx] = val;
++										}
++									}
++								}
+ 								else if (sub.rfind("auth_3d_list.", 0) == 0 && sub != "auth_3d_list.length")
+ 								{
+ 									const size_t idx = static_cast<size_t>(std::atoi(sub.c_str() + 13));
+@@ -4498,9 +4519,86 @@ namespace Comfy::Diva3D
+ 		return false;
+ 	}
+ 
++	// Step 1 of particle support: report which effect files and names a song asks for.
++	void Diva3DPvPlayer::Impl::WriteEffectReport(int pvId) const
++	{
++		if (effectReportPath.empty()) return;
++		std::ofstream out(fs::u8path(effectReportPath), std::ios::trunc);
++		if (!out) return;
++		out << "Particle report, step 1\nSong: pv_" << pvId << "\nFields: " << pvMeta.fields.size() << "\n";
++		out << "\nSearched folders (first wins):\n";
++		for (const auto& root : activeRomRoots) out << "  " << PortableDsc::PathToUtf8(root) << "\n";
++
++		std::vector<int> ids;
++		for (const auto& entry : pvMeta.fields) ids.push_back(entry.first);
++		std::sort(ids.begin(), ids.end());
++
++		std::vector<std::string> sets, known;
++		for (int id : ids)
++			for (const auto& name : pvMeta.fields.at(id).effectFiles)
++				if (!name.empty() && std::find(sets.begin(), sets.end(), name) == sets.end())
++					sets.push_back(name);
++
++		out << "\nEffect files asked for: " << sets.size() << "\n";
++		for (const auto& set : sets)
++		{
++			const fs::path path = FindAsset("particle/" + set + ".farc");
++			if (path.empty()) { out << "\n[" << set << "] NOT FOUND\n"; continue; }
++			out << "\n[" << set << "] " << PortableDsc::PathToUtf8(path) << "\n";
++			auto farc = IO::FArc::Open(PortableDsc::PathToUtf8(path));
++			if (!farc) { out << "  could not open\n"; continue; }
++			std::vector<std::string> names;
++			std::vector<Glitter::EffectCounts> counts;
++			for (const auto& e : farc->GetEntries())
++			{
++				const std::string low = ToLower(e.Name);
++				const auto dot = low.rfind('.');
++				const std::string ext = dot == std::string::npos ? std::string() : low.substr(dot);
++				out << "  " << e.Name << "  " << e.OriginalSize << " bytes\n";
++				if (ext != ".lst" && ext != ".dve") continue;
++				auto raw = e.ReadArray();
++				const auto* bytes = reinterpret_cast<const std::uint8_t*>(raw.get());
++				if (ext == ".lst") names = Glitter::ReadListNames(bytes, e.OriginalSize);
++				else counts = Glitter::ReadEffectCounts(bytes, e.OriginalSize);
++			}
++			out << "  names: " << names.size() << ", effects: " << counts.size() << "\n";
++			for (size_t i = 0; i < names.size(); ++i)
++			{
++				known.push_back(names[i]);
++				out << "    " << names[i];
++				if (i < counts.size()) out << "  emitters=" << counts[i].emitters << " particles=" << counts[i].particles;
++				out << "\n";
++			}
++		}
++
++		out << "\nCues by field:\n";
++		int missing = 0;
++		for (int id : ids)
++		{
++			const auto& f = pvMeta.fields.at(id);
++			for (const auto& name : f.playEffects)
++			{
++				if (name.empty()) continue;
++				const bool ok = std::find(known.begin(), known.end(), name) != known.end();
++				if (!ok) ++missing;
++				out << "  field " << id << " play " << name << (ok ? "" : "  (not loaded)") << "\n";
++			}
++			for (const auto& name : f.stopEffects)
++				if (!name.empty()) out << "  field " << id << " stop " << name << "\n";
++		}
++		out << "\nPlay cues without a loaded effect: " << missing << "\n";
++	}
++
+ 	bool Diva3DPvPlayer::LoadPV(int pvId, const std::string& perSongRomRoot, const std::string& chartPathOverride)
+ 	{
+-		return impl && impl->LoadPV(pvId, perSongRomRoot, chartPathOverride);
++		if (!impl || !impl->LoadPV(pvId, perSongRomRoot, chartPathOverride)) return false;
++		impl->WriteEffectReport(pvId);
++		return true;
++	}
++
++	void Diva3DPvPlayer::SetEffectReportFile(const std::string& path)
++	{
++		if (impl) impl->effectReportPath = path;
+ 	}
+ 
+ 	void Diva3DPvPlayer::UnloadPV()
+diff --git a/PortableDsc/src/Diva3DPvPlayer.h b/PortableDsc/src/Diva3DPvPlayer.h
+index a28558b..b9e850c 100644
+--- a/PortableDsc/src/Diva3DPvPlayer.h
++++ b/PortableDsc/src/Diva3DPvPlayer.h
+@@ -60,6 +60,8 @@ namespace Comfy::Diva3D
+ 		// Loads 3D stage, character module, animations, expressions, lighting, IBL, and 2D AET PV overlays.
+ 		bool LoadPV(int pvId, const std::string& perSongRomRoot = {}, const std::string& chartPathOverride = {});
+ 		void UnloadPV();
++		// Text file that receives the particle report after each successful LoadPV.
++		void SetEffectReportFile(const std::string& path);
+ 
+ 		bool IsInitialized() const;
+ 		bool IsLoaded() const;
+diff --git a/PortableDsc/src/GlitterFile.h b/PortableDsc/src/GlitterFile.h
+new file mode 100644
+index 0000000..195726f
+--- /dev/null
++++ b/PortableDsc/src/GlitterFile.h
+@@ -0,0 +1,104 @@
++#pragma once
++// Minimal reader for the particle ("Glitter") containers: enough to list what a file holds.
++// Layout follows the F2 section format as read by korenkonder's DivaGL.
++#include <cstddef>
++#include <cstdint>
++#include <cstring>
++#include <string>
++#include <vector>
++
++namespace Comfy::Diva3D::Glitter
++{
++	struct Section
++	{
++		char tag[5] = {};
++		const std::uint8_t* data = nullptr;
++		std::size_t dataSize = 0;
++		const std::uint8_t* children = nullptr;
++		std::size_t childrenSize = 0;
++		std::size_t totalSize = 0;
++		bool Is(const char* t) const { return std::memcmp(tag, t, 4) == 0; }
++	};
++
++	inline std::uint32_t ReadU32(const std::uint8_t* p)
++	{
++		return std::uint32_t(p[0]) | (std::uint32_t(p[1]) << 8) | (std::uint32_t(p[2]) << 16) | (std::uint32_t(p[3]) << 24);
++	}
++
++	// Header: tag, section size, header size, flags, depth, data size. Children follow the data.
++	inline bool ReadSection(const std::uint8_t* p, std::size_t avail, Section& out)
++	{
++		if (!p || avail < 0x20) return false;
++		const std::size_t section = ReadU32(p + 4);
++		const std::size_t header = ReadU32(p + 8);
++		std::size_t data = ReadU32(p + 20);
++		if (header < 0x20 || header > avail || section > avail - header) return false;
++		if (data > section) return false;
++		std::memcpy(out.tag, p, 4);
++		out.data = p + header;
++		out.dataSize = data;
++		out.children = p + header + data;
++		out.childrenSize = section - data;
++		out.totalSize = header + section;
++		return true;
++	}
++
++	inline std::vector<Section> Children(const Section& parent)
++	{
++		std::vector<Section> result;
++		std::size_t at = 0;
++		Section child;
++		while (ReadSection(parent.children + at, parent.childrenSize - at, child))
++		{
++			if (child.Is("EOFC")) break;
++			result.push_back(child);
++			at += child.totalSize;
++		}
++		return result;
++	}
++
++	// Some sections leave the data size at zero and hold everything as data.
++	inline std::vector<std::string> ReadListNames(const std::uint8_t* bytes, std::size_t size)
++	{
++		std::vector<std::string> names;
++		Section root;
++		if (!ReadSection(bytes, size, root) || !root.Is("LIST")) return names;
++		for (const Section& s : Children(root))
++		{
++			if (!s.Is("GEFF") || s.dataSize < 4) continue;
++			const std::size_t count = ReadU32(s.data);
++			for (std::size_t i = 0; i < count && 4 + (i + 1) * 0x80 <= s.dataSize; ++i)
++			{
++				const char* name = reinterpret_cast<const char*>(s.data + 4 + i * 0x80);
++				std::size_t len = 0;
++				while (len < 0x80 && name[len]) ++len;
++				names.emplace_back(name, len);
++			}
++		}
++		return names;
++	}
++
++	struct EffectCounts { int emitters = 0; int particles = 0; };
++
++	// One entry per EFCT section, in the same order as the list file.
++	inline std::vector<EffectCounts> ReadEffectCounts(const std::uint8_t* bytes, std::size_t size)
++	{
++		std::vector<EffectCounts> effects;
++		Section root;
++		if (!ReadSection(bytes, size, root) || !root.Is("DVEF")) return effects;
++		for (const Section& effect : Children(root))
++		{
++			if (!effect.Is("EFCT")) continue;
++			EffectCounts counts;
++			for (const Section& emitter : Children(effect))
++			{
++				if (!emitter.Is("EMIT")) continue;
++				++counts.emitters;
++				for (const Section& particle : Children(emitter))
++					if (particle.Is("PTCL")) ++counts.particles;
++			}
++			effects.push_back(counts);
++		}
++		return effects;
++	}
++}

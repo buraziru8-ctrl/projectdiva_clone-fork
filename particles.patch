@@ -153,10 +153,17 @@ index 5961b1f..61832f2 100644
          AAudioStream* stream = nullptr;
          int requestedRate, rate, requestedBurst, burst = 0, lastXruns = 0;
 diff --git a/PortableDsc/src/Diva3DPvPlayer.cpp b/PortableDsc/src/Diva3DPvPlayer.cpp
-index 1a63845..407c084 100644
+index 1a63845..d38a0e3 100644
 --- a/PortableDsc/src/Diva3DPvPlayer.cpp
 +++ b/PortableDsc/src/Diva3DPvPlayer.cpp
-@@ -21,6 +21,7 @@
+@@ -1,5 +1,6 @@
+ #ifdef _WIN32
+ #define WIN32_LEAN_AND_MEAN
++#include <map>
+ #include <windows.h>
+ #include <GL/gl.h>
+ #ifndef GL_CLAMP_TO_EDGE
+@@ -21,6 +22,7 @@
  #include "MobileStageVideo.h"
  #endif
  #include "Diva3DRenderer.h"
@@ -164,7 +171,7 @@ index 1a63845..407c084 100644
  #include "DivaA3DC.h"
  #include "DivaMotion.h"
  #include "DivaSkinBlocks.h"
-@@ -268,6 +269,9 @@ namespace Comfy::Diva3D
+@@ -268,6 +270,9 @@ namespace Comfy::Diva3D
  			i32 nprType = 0;
  			std::vector<std::string> auth3dList;
  			std::vector<i32> auth3dFrameList;
@@ -174,7 +181,7 @@ index 1a63845..407c084 100644
  		};
  
  		struct PvFieldEvent  { double dscSec = 0.0; int fieldId = 1; };
-@@ -294,6 +298,7 @@ namespace Comfy::Diva3D
+@@ -294,6 +299,7 @@ namespace Comfy::Diva3D
  		struct PvMetadata
  		{
  			int pvId = -1;
@@ -182,7 +189,7 @@ index 1a63845..407c084 100644
  			std::string title;
  			std::string stageName;
  			std::unordered_map<int, std::string> motionNames[kMaxPerformers];
-@@ -323,6 +328,15 @@ namespace Comfy::Diva3D
+@@ -323,6 +329,15 @@ namespace Comfy::Diva3D
  		bool forceMegaMix = false;
          bool toonProfileLoaded = false;
  		bool glInitialized = false;
@@ -198,7 +205,7 @@ index 1a63845..407c084 100644
  		bool loaded = false;
  		int currentPvId = -1;
  		std::string lastError;
-@@ -814,6 +828,68 @@ namespace Comfy::Diva3D
+@@ -814,6 +829,68 @@ namespace Comfy::Diva3D
  			}
  		}
  
@@ -267,7 +274,7 @@ index 1a63845..407c084 100644
  		void UnloadPV()
  		{
  			#ifdef _WIN32
-@@ -881,6 +957,9 @@ namespace Comfy::Diva3D
+@@ -881,6 +958,9 @@ namespace Comfy::Diva3D
  			dscMouthEvents.clear();
  			dscMotionEvents.clear();
  			dscSceneFadeEvents.clear();
@@ -277,7 +284,7 @@ index 1a63845..407c084 100644
  			stageRenderTexIds.clear();
  			stageObjColliderMap.clear();
  			renderer.SetLiveStageTexIds(stageRenderTexIds);
-@@ -964,6 +1043,8 @@ namespace Comfy::Diva3D
+@@ -964,6 +1044,8 @@ namespace Comfy::Diva3D
  						if (std::find(pvMeta.frameTextures.begin(), pvMeta.frameTextures.end(), ft) == pvMeta.frameTextures.end())
  							pvMeta.frameTextures.push_back(ft);
  					}
@@ -286,7 +293,7 @@ index 1a63845..407c084 100644
  					else if (key == "song_name_en" && !val.empty()) pvMeta.title = val;
  					else if (key == "song_name" && pvMeta.title.empty()) pvMeta.title = val;
  					else if (key.rfind("motion.", 0) == 0)
-@@ -1034,6 +1115,21 @@ namespace Comfy::Diva3D
+@@ -1034,6 +1116,21 @@ namespace Comfy::Diva3D
  								else if (sub=="light_frame") fld.lightFrame=std::atoi(val.c_str());
  								else if (sub == "light") fld.light = val;
  								else if (sub == "npr_type") fld.nprType = std::atoi(val.c_str());
@@ -308,7 +315,7 @@ index 1a63845..407c084 100644
  								else if (sub.rfind("auth_3d_list.", 0) == 0 && sub != "auth_3d_list.length")
  								{
  									const size_t idx = static_cast<size_t>(std::atoi(sub.c_str() + 13));
-@@ -2415,6 +2511,14 @@ namespace Comfy::Diva3D
+@@ -2415,6 +2512,14 @@ namespace Comfy::Diva3D
  				PortableDsc::Chart chart;
  				std::string err;
  				if (!PortableDsc::LoadFile(PortableDsc::PathToUtf8(dscPath), chart, err)) continue;
@@ -323,7 +330,7 @@ index 1a63845..407c084 100644
  				double curT = 0.0;
  				bool gotMusic = false, gotCam = false;
  				int branch = 0, activePart[3] = { -1, -1, -1 };
-@@ -2426,7 +2530,7 @@ namespace Comfy::Diva3D
+@@ -2426,7 +2531,7 @@ namespace Comfy::Diva3D
  						curT = static_cast<i32>(cmd.Param[0]) / 100000.0;
  					else if (cmd.Type == PVCommandType::PVBranchMode)
  						branch = static_cast<int>(cmd.Param[0]);
@@ -332,7 +339,7 @@ index 1a63845..407c084 100644
  					else if (cmd.Type == PVCommandType::CharaColor) {
  						const int actor = int(cmd.Param[0]);
  						if (actor >= 0 && actor < kMaxPerformers)
-@@ -2626,6 +2730,7 @@ namespace Comfy::Diva3D
+@@ -2626,6 +2731,7 @@ namespace Comfy::Diva3D
  						}
  					}
  				}
@@ -340,7 +347,7 @@ index 1a63845..407c084 100644
  				break;
  			}
  
-@@ -2645,7 +2750,9 @@ namespace Comfy::Diva3D
+@@ -2645,7 +2751,9 @@ namespace Comfy::Diva3D
  			LoadItems(pvId);
  			for (int ci=0;ci<loadPerformers;++ci) {
  				std::unordered_set<std::string> registered;
@@ -351,7 +358,7 @@ index 1a63845..407c084 100644
  					if (cue.actor!=ci || cue.side<0 || cue.side>1) continue;
  					auto name=HandModel(ci,cue.side,cue.index);
  					if (name.empty() || !registered.insert(name).second) continue;
-@@ -2664,7 +2771,9 @@ namespace Comfy::Diva3D
+@@ -2664,7 +2772,9 @@ namespace Comfy::Diva3D
  
  				// Only open the costume's OPD archive when this chart uses edit motions.
  				std::unordered_map<std::string,int> wantedOpd;
@@ -362,7 +369,7 @@ index 1a63845..407c084 100644
  					if (ev.charaId != ci) continue;
  					const auto it = pvMeta.motionNames[ci].find(ev.motionId);
  					if (it != pvMeta.motionNames[ci].end() && ToLower(it->second).rfind("cmn_",0)==0)
-@@ -2721,8 +2830,13 @@ namespace Comfy::Diva3D
+@@ -2721,8 +2831,13 @@ namespace Comfy::Diva3D
  			if (renderer2D && glBackend2D)
  			{
  				char aetRel[64], sprRel[64];
@@ -378,7 +385,7 @@ index 1a63845..407c084 100644
  				// The AET script and its sprite atlas must come from the SAME mounted root.
  				// Sprite indices are authored per build, so pairing an AET from one layer with
  				// a sprite set from another (e.g. PS4 3D + Switch 2D) resolves every object to
-@@ -3074,7 +3188,7 @@ namespace Comfy::Diva3D
+@@ -3074,7 +3189,7 @@ namespace Comfy::Diva3D
  
  		void LoadItems(int pvId)
  		{
@@ -387,7 +394,7 @@ index 1a63845..407c084 100644
  			std::unordered_map<std::string,std::string> handObjects[2];
  			std::ifstream in(FindAsset("hand_item_data.txt"));
  			std::unordered_map<std::string,std::string> table;
-@@ -3248,10 +3362,13 @@ namespace Comfy::Diva3D
+@@ -3248,10 +3363,13 @@ namespace Comfy::Diva3D
  				auto best=src.SprSetCache==&set ? src.SprCache : nullptr;
  				if (!best) {
  					const auto name=ToLower(src.Name);
@@ -403,7 +410,34 @@ index 1a63845..407c084 100644
  					}
  					if (envTraceScene) std::printf("[SPR] %s -> %s\n",src.Name.c_str(),best ? best->Name.c_str() : "missing");
  					src.SprSetCache=&set;
-@@ -4152,6 +4269,7 @@ namespace Comfy::Diva3D
+@@ -4026,6 +4144,26 @@ namespace Comfy::Diva3D
+ 							}
+ 						}
+ 					}
++					// A song archive with several dance motions can be unnamed in the motion
++					// database (converted mod songs). Its clips follow the order of the
++					// distinct names in pv_db, so pick by that order instead of always clip 0.
++					if (name != pvMeta.motionNames[ci].end() && performerCount == 1 && charaMotions.size() > 1 &&
++						(set == motDb.motionSlots.end() || !set->second.count(name->second)) &&
++						!editMotions.count(name->second) && name->second.rfind("CMN_", 0) != 0)
++					{
++						const std::map<int, std::string> ordered(pvMeta.motionNames[ci].begin(), pvMeta.motionNames[ci].end());
++						std::vector<std::string> distinct;
++						for (const auto& entry : ordered)
++							if (std::find(distinct.begin(), distinct.end(), entry.second) == distinct.end())
++								distinct.push_back(entry.second);
++						const auto found = std::find(distinct.begin(), distinct.end(), name->second);
++						if (distinct.size() == charaMotions.size() && found != distinct.end())
++						{
++							const size_t index = static_cast<size_t>(found - distinct.begin());
++							clip = &charaMotions[index];
++							faceClip = index < charaFaceMotions[ci].size() ? &charaFaceMotions[ci][index] : nullptr;
++						}
++					}
+ 					vec3 pos(0.0f); f32 yaw = 0.0f;
+ 					for (const auto& mv : dscMikuMoveEvents) if (mv.charaId == ci && mv.dscSec <= time + 1e-5) pos = mv.pos;
+ 					for (const auto& rv : dscMikuRotEvents) if (rv.charaId == ci && rv.dscSec <= time + 1e-5) yaw = rv.rotYRad;
+@@ -4152,6 +4290,7 @@ namespace Comfy::Diva3D
  			}
  
  			const auto c2 = kProf ? Clock::now() : Clock::time_point{};
@@ -411,7 +445,7 @@ index 1a63845..407c084 100644
  			renderer.EndFrame();
  			const auto c3 = kProf ? Clock::now() : Clock::time_point{};
  			if (kProf)
-@@ -4498,14 +4616,205 @@ namespace Comfy::Diva3D
+@@ -4498,14 +4637,205 @@ namespace Comfy::Diva3D
  		return false;
  	}
  

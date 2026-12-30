@@ -56,6 +56,12 @@ jobs:
           mkdir -p "$HOME/.android"
           echo "$SIGNING_KEY" | base64 --decode > "$HOME/.android/debug.keystore"
 
+      # Our own code changes live in particles.patch at the top of the repository.
+      - name: Apply particle patch
+        run: |
+          test -f particles.patch || { echo "::error::particles.patch is missing from the repository"; exit 1; }
+          git apply --verbose --ignore-whitespace particles.patch
+
       - name: Build APK
         working-directory: AndroidPort
         run: bash ./gradlew :app:assembleRelease --no-daemon --stacktrace

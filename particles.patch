@@ -1,8 +1,58 @@
 diff --git a/AndroidPort/app/src/main/cpp/GameJni.cpp b/AndroidPort/app/src/main/cpp/GameJni.cpp
-index 6cd3447..fca4d40 100644
+index 6cd3447..0ecada8 100644
 --- a/AndroidPort/app/src/main/cpp/GameJni.cpp
 +++ b/AndroidPort/app/src/main/cpp/GameJni.cpp
-@@ -1877,6 +1877,7 @@ Java_org_comfy_port_MainActivity_renderDrawFrame(JNIEnv*, jobject, jboolean draw
+@@ -1277,6 +1277,49 @@ Java_org_comfy_port_MainActivity_loadGame(JNIEnv* env, jobject, jbyteArray input
+             });
+         if (it != packSongs.end())
+         {
++            if (!it->effectSeFile.empty() && !it->effectSeNames.empty())
++            {
++                // The database path starts with "rom/". Try the song's own
++                // root first, then the other mounted roots.
++                std::string relative = it->effectSeFile;
++                std::replace(relative.begin(), relative.end(), '\\', '/');
++                if (relative.rfind("rom/", 0) == 0) relative.erase(0, 4);
++                std::vector<std::string> roots { it->romRoot };
++                const auto others = Comfy::PortableDsc::GetGlobalModRoots();
++                roots.insert(roots.end(), others.begin(), others.end());
++                std::string archive;
++                for (const auto& root : roots)
++                {
++                    std::error_code ec;
++                    const auto candidate = std::filesystem::path(root) / relative;
++                    if (relative.find("..") == std::string::npos && std::filesystem::is_regular_file(candidate, ec))
++                    { archive = candidate.string(); break; }
++                }
++                if (archive.empty())
++                    __android_log_print(ANDROID_LOG_WARN, "ComfyGame", "Song effects not found: %s", relative.c_str());
++                else
++                {
++                    using Command = Comfy::PVCommandType;
++                    std::vector<Comfy::PortableDsc::PlaySession::SongEffect> effects;
++                    double time = 0.0;
++                    int branch = 0;
++                    for (const auto& command : script.commands)
++                    {
++                        if (command.Type == Command::Time)
++                            time = static_cast<i32>(command.Param[0]) / 100000.0;
++                        else if (command.Type == Command::PVBranchMode)
++                            branch = static_cast<int>(command.Param[0]);
++                        else if (command.Type == Command::SEEffect)
++                        {
++                            const auto index = static_cast<std::size_t>(command.Param[0]);
++                            if (index < it->effectSeNames.size())
++                                effects.push_back({ time + imported.targetOffset.TotalSeconds(), branch,
++                                    "songfx:" + archive + "\t" + it->effectSeNames[index] });
++                        }
++                    }
++                    game->SetSongEffects(std::move(effects));
++                }
++            }
+             if (frontend.selectedDifficulty >= 0 && frontend.selectedDifficulty < 5 &&
+                 !it->charts[frontend.selectedDifficulty].path.empty())
+                 pv3dChart = it->charts[frontend.selectedDifficulty].path;
+@@ -1877,6 +1920,7 @@ Java_org_comfy_port_MainActivity_renderDrawFrame(JNIEnv*, jobject, jboolean draw
      int aaNow=0;
      bool megaMixNow = false;
      double songTimeNow = 0.0;
@@ -10,7 +60,7 @@ index 6cd3447..fca4d40 100644
      bool needLoad3d = false;
      bool wantUnload3d = false;
      int loadPvId = -1;
-@@ -1907,6 +1908,7 @@ Java_org_comfy_port_MainActivity_renderDrawFrame(JNIEnv*, jobject, jboolean draw
+@@ -1907,6 +1951,7 @@ Java_org_comfy_port_MainActivity_renderDrawFrame(JNIEnv*, jobject, jboolean draw
          megaMixNow = frontend.settings.megaMix;
          if (hasGame)
              songTimeNow = game->PlaybackTime() + currentChartSongOffset;
@@ -18,7 +68,7 @@ index 6cd3447..fca4d40 100644
          if (resultActive) pv3dAttempted = false;
          wantUnload3d = (!hasGame || resultActive || (curScreen != 4 && curScreen != 5));
          if ((curScreen == 4 || curScreen == 5) && hasGame && !resultActive && !pv3dAttempted)
-@@ -1969,6 +1971,8 @@ Java_org_comfy_port_MainActivity_renderDrawFrame(JNIEnv*, jobject, jboolean draw
+@@ -1969,6 +2014,8 @@ Java_org_comfy_port_MainActivity_renderDrawFrame(JNIEnv*, jobject, jboolean draw
                  pv3d.SetTextureQuality(texQNow);
                  pv3d.SetRomRoots(loadRomRoots);
                  pv3d.SetModuleOverrides(loadOverrides);
@@ -27,7 +77,7 @@ index 6cd3447..fca4d40 100644
                  if (!pv3d.LoadPV(loadPvId, loadRoot, loadChart))
                      __android_log_print(ANDROID_LOG_WARN, "ComfyGame", "3D LoadPV(%d) failed: %s", loadPvId, pv3d.LastError().c_str());
                  else
-@@ -1994,6 +1998,7 @@ Java_org_comfy_port_MainActivity_renderDrawFrame(JNIEnv*, jobject, jboolean draw
+@@ -1994,6 +2041,7 @@ Java_org_comfy_port_MainActivity_renderDrawFrame(JNIEnv*, jobject, jboolean draw
      {
          pv3d.SetAntiAliasing(aaNow);
          pv3d.SetMegaMix(megaMixNow);
@@ -35,8 +85,75 @@ index 6cd3447..fca4d40 100644
          pv3d.RenderAtSongTime(songTimeNow, sw, sh);
          localBackend->SetViewport(sw, sh);
          rendered3d = true;
+diff --git a/AndroidPort/app/src/main/cpp/NativeAudio.cpp b/AndroidPort/app/src/main/cpp/NativeAudio.cpp
+index 5790e44..bdf92d8 100644
+--- a/AndroidPort/app/src/main/cpp/NativeAudio.cpp
++++ b/AndroidPort/app/src/main/cpp/NativeAudio.cpp
+@@ -256,6 +256,7 @@ namespace Comfy::Android
+             names[std::string(name)] = static_cast<int>(sounds.size());
+             sounds.push_back({Resample(stereo.data(), frames, sourceRate, rate), 1.0f});
+         }
++        sounds.reserve(sounds.size() + 64);
+         button = Find(bankAudio.ButtonName());
+         slide = Find(bankAudio.SlideName());
+         for (size_t i = 0; i < chain.size(); ++i) chain[i] = Find(bankAudio.ChainNames()[i]);
+@@ -333,11 +334,41 @@ namespace Comfy::Android
+         Command c; c.kind = 5; c.index = enabled ? 1 : 0; Push(c);
+     }
+ 
++    // record is "songfx:<archive><tab><clip>". Sounds are only ever appended into
++    // space reserved by LoadSounds, so the mixer's existing ones never move.
++    int NativeAudio::SongEffectSound(const std::string& record)
++    {
++        if (const auto found = songEffectIds.find(record); found != songEffectIds.end())
++            return found->second;
++        const auto tab = record.find('\t');
++        if (tab == std::string::npos || sounds.size() >= sounds.capacity()) return -1;
++        PortableDsc::PcmSound pcm;
++        if (!PortableDsc::LoadSongEffect(record.substr(7, tab - 7), record.substr(tab + 1), pcm))
++            return -1;
++        const auto frames = pcm.samples.size() / pcm.channels;
++        std::vector<float> stereo(frames * 2);
++        for (size_t i = 0; i < frames; ++i)
++            for (int c = 0; c < 2; ++c)
++                stereo[i * 2 + c] = pcm.samples[i * pcm.channels +
++                    (pcm.channels == 1 ? 0 : c)] / 32768.0f;
++        const int id = static_cast<int>(sounds.size());
++        sounds.push_back({Resample(stereo.data(), frames, pcm.rate, rate), pcm.baseVolume});
++        songEffectIds.emplace(record, id);
++        return id;
++    }
++
+     bool NativeAudio::Event(int type, int slot, int index, float volume, const std::string& name)
+     {
+         if (type < 0 || type > 7 || slot < 0 || slot > 1) return false;
+         Command c; c.kind = 0; c.type = type; c.slot = slot; c.index = index;
+         c.gain = volume; c.timeNs = Now();
++        if (type == 7 && name.rfind("loadsongfx:", 0) == 0)
++            return SongEffectSound(name.substr(4)) >= 0;
++        if (type == 7 && name.rfind("songfx:", 0) == 0)
++        {
++            c.sound = SongEffectSound(name);
++            return c.sound >= 0 && Push(c);
++        }
+         c.sound = type == 7 ? Find(name) : -1;
+         if (type == 0) {
+             const int idx = gCustomButtonIdx.load(std::memory_order_relaxed);
+diff --git a/AndroidPort/app/src/main/cpp/NativeAudio.h b/AndroidPort/app/src/main/cpp/NativeAudio.h
+index 5961b1f..61832f2 100644
+--- a/AndroidPort/app/src/main/cpp/NativeAudio.h
++++ b/AndroidPort/app/src/main/cpp/NativeAudio.h
+@@ -69,6 +69,8 @@ namespace Comfy::Android
+         bool OpenStream();
+         void CloseStream();
+         bool LoadSounds();
++        int SongEffectSound(const std::string& record);
++        std::unordered_map<std::string, int> songEffectIds; // UI thread only
+         int Find(const std::string& name) const;
+         AAudioStream* stream = nullptr;
+         int requestedRate, rate, requestedBurst, burst = 0, lastXruns = 0;
 diff --git a/PortableDsc/src/Diva3DPvPlayer.cpp b/PortableDsc/src/Diva3DPvPlayer.cpp
-index 1a63845..9b59699 100644
+index 1a63845..9a555d4 100644
 --- a/PortableDsc/src/Diva3DPvPlayer.cpp
 +++ b/PortableDsc/src/Diva3DPvPlayer.cpp
 @@ -21,6 +21,7 @@
@@ -57,7 +174,15 @@ index 1a63845..9b59699 100644
  		};
  
  		struct PvFieldEvent  { double dscSec = 0.0; int fieldId = 1; };
-@@ -323,6 +327,15 @@ namespace Comfy::Diva3D
+@@ -294,6 +298,7 @@ namespace Comfy::Diva3D
+ 		struct PvMetadata
+ 		{
+ 			int pvId = -1;
++			int disp2dSet = -1; // disp2d.set_name: overlay files can use another number
+ 			std::string title;
+ 			std::string stageName;
+ 			std::unordered_map<int, std::string> motionNames[kMaxPerformers];
+@@ -323,6 +328,15 @@ namespace Comfy::Diva3D
  		bool forceMegaMix = false;
          bool toonProfileLoaded = false;
  		bool glInitialized = false;
@@ -73,7 +198,7 @@ index 1a63845..9b59699 100644
  		bool loaded = false;
  		int currentPvId = -1;
  		std::string lastError;
-@@ -814,6 +827,68 @@ namespace Comfy::Diva3D
+@@ -814,6 +828,68 @@ namespace Comfy::Diva3D
  			}
  		}
  
@@ -142,7 +267,7 @@ index 1a63845..9b59699 100644
  		void UnloadPV()
  		{
  			#ifdef _WIN32
-@@ -881,6 +956,9 @@ namespace Comfy::Diva3D
+@@ -881,6 +957,9 @@ namespace Comfy::Diva3D
  			dscMouthEvents.clear();
  			dscMotionEvents.clear();
  			dscSceneFadeEvents.clear();
@@ -152,7 +277,16 @@ index 1a63845..9b59699 100644
  			stageRenderTexIds.clear();
  			stageObjColliderMap.clear();
  			renderer.SetLiveStageTexIds(stageRenderTexIds);
-@@ -1034,6 +1112,21 @@ namespace Comfy::Diva3D
+@@ -964,6 +1043,8 @@ namespace Comfy::Diva3D
+ 						if (std::find(pvMeta.frameTextures.begin(), pvMeta.frameTextures.end(), ft) == pvMeta.frameTextures.end())
+ 							pvMeta.frameTextures.push_back(ft);
+ 					}
++					else if (key == "disp2d.set_name" && !val.empty() && val.find_first_not_of("0123456789") == std::string::npos)
++						pvMeta.disp2dSet = std::atoi(val.c_str());
+ 					else if (key == "song_name_en" && !val.empty()) pvMeta.title = val;
+ 					else if (key == "song_name" && pvMeta.title.empty()) pvMeta.title = val;
+ 					else if (key.rfind("motion.", 0) == 0)
+@@ -1034,6 +1115,21 @@ namespace Comfy::Diva3D
  								else if (sub=="light_frame") fld.lightFrame=std::atoi(val.c_str());
  								else if (sub == "light") fld.light = val;
  								else if (sub == "npr_type") fld.nprType = std::atoi(val.c_str());
@@ -174,7 +308,7 @@ index 1a63845..9b59699 100644
  								else if (sub.rfind("auth_3d_list.", 0) == 0 && sub != "auth_3d_list.length")
  								{
  									const size_t idx = static_cast<size_t>(std::atoi(sub.c_str() + 13));
-@@ -2415,6 +2508,14 @@ namespace Comfy::Diva3D
+@@ -2415,6 +2511,14 @@ namespace Comfy::Diva3D
  				PortableDsc::Chart chart;
  				std::string err;
  				if (!PortableDsc::LoadFile(PortableDsc::PathToUtf8(dscPath), chart, err)) continue;
@@ -189,7 +323,7 @@ index 1a63845..9b59699 100644
  				double curT = 0.0;
  				bool gotMusic = false, gotCam = false;
  				int branch = 0, activePart[3] = { -1, -1, -1 };
-@@ -2426,7 +2527,7 @@ namespace Comfy::Diva3D
+@@ -2426,7 +2530,7 @@ namespace Comfy::Diva3D
  						curT = static_cast<i32>(cmd.Param[0]) / 100000.0;
  					else if (cmd.Type == PVCommandType::PVBranchMode)
  						branch = static_cast<int>(cmd.Param[0]);
@@ -198,7 +332,7 @@ index 1a63845..9b59699 100644
  					else if (cmd.Type == PVCommandType::CharaColor) {
  						const int actor = int(cmd.Param[0]);
  						if (actor >= 0 && actor < kMaxPerformers)
-@@ -2626,6 +2727,7 @@ namespace Comfy::Diva3D
+@@ -2626,6 +2730,7 @@ namespace Comfy::Diva3D
  						}
  					}
  				}
@@ -206,7 +340,7 @@ index 1a63845..9b59699 100644
  				break;
  			}
  
-@@ -2645,7 +2747,9 @@ namespace Comfy::Diva3D
+@@ -2645,7 +2750,9 @@ namespace Comfy::Diva3D
  			LoadItems(pvId);
  			for (int ci=0;ci<loadPerformers;++ci) {
  				std::unordered_set<std::string> registered;
@@ -217,7 +351,7 @@ index 1a63845..9b59699 100644
  					if (cue.actor!=ci || cue.side<0 || cue.side>1) continue;
  					auto name=HandModel(ci,cue.side,cue.index);
  					if (name.empty() || !registered.insert(name).second) continue;
-@@ -2664,7 +2768,9 @@ namespace Comfy::Diva3D
+@@ -2664,7 +2771,9 @@ namespace Comfy::Diva3D
  
  				// Only open the costume's OPD archive when this chart uses edit motions.
  				std::unordered_map<std::string,int> wantedOpd;
@@ -228,7 +362,23 @@ index 1a63845..9b59699 100644
  					if (ev.charaId != ci) continue;
  					const auto it = pvMeta.motionNames[ci].find(ev.motionId);
  					if (it != pvMeta.motionNames[ci].end() && ToLower(it->second).rfind("cmn_",0)==0)
-@@ -3074,7 +3180,7 @@ namespace Comfy::Diva3D
+@@ -2721,8 +2830,13 @@ namespace Comfy::Diva3D
+ 			if (renderer2D && glBackend2D)
+ 			{
+ 				char aetRel[64], sprRel[64];
+-				std::snprintf(aetRel, sizeof(aetRel), "2d/aet_gam_pv%03d.bin", pvId);
+-				std::snprintf(sprRel, sizeof(sprRel), "2d/spr_gam_pv%03d.farc", pvId);
++				const auto name2d = [&](int id) {
++					std::snprintf(aetRel, sizeof(aetRel), "2d/aet_gam_pv%03d.bin", id);
++					std::snprintf(sprRel, sizeof(sprRel), "2d/spr_gam_pv%03d.farc", id);
++				};
++				// Prefer the set the song database names, if both of its files exist.
++				name2d(pvMeta.disp2dSet >= 0 ? pvMeta.disp2dSet : pvId);
++				if (FindAsset(aetRel).empty() || FindAsset(sprRel).empty()) name2d(pvId);
+ 				// The AET script and its sprite atlas must come from the SAME mounted root.
+ 				// Sprite indices are authored per build, so pairing an AET from one layer with
+ 				// a sprite set from another (e.g. PS4 3D + Switch 2D) resolves every object to
+@@ -3074,7 +3188,7 @@ namespace Comfy::Diva3D
  
  		void LoadItems(int pvId)
  		{
@@ -237,7 +387,51 @@ index 1a63845..9b59699 100644
  			std::unordered_map<std::string,std::string> handObjects[2];
  			std::ifstream in(FindAsset("hand_item_data.txt"));
  			std::unordered_map<std::string,std::string> table;
-@@ -4152,6 +4258,7 @@ namespace Comfy::Diva3D
+@@ -3248,10 +3362,13 @@ namespace Comfy::Diva3D
+ 				auto best=src.SprSetCache==&set ? src.SprCache : nullptr;
+ 				if (!best) {
+ 					const auto name=ToLower(src.Name);
++					size_t bestLength=0;
+ 					for (const auto& sprite:set.Sprites) {
+ 						auto suffix=ToLower(sprite.Name);
+-						if (suffix.empty() || suffix.size()>name.size() || (best && suffix.size()<=best->Name.size())) continue;
+-						if (name.compare(name.size()-suffix.size(),suffix.size(),suffix)==0) best=&sprite;
++						// Some song sets name sprites "SPR_..." while the animation omits that prefix.
++						if (suffix.rfind("spr_",0)==0 && name.rfind("spr_",0)!=0) suffix.erase(0,4);
++						if (suffix.empty() || suffix.size()>name.size() || suffix.size()<=bestLength) continue;
++						if (name.compare(name.size()-suffix.size(),suffix.size(),suffix)==0) { best=&sprite; bestLength=suffix.size(); }
+ 					}
+ 					if (envTraceScene) std::printf("[SPR] %s -> %s\n",src.Name.c_str(),best ? best->Name.c_str() : "missing");
+ 					src.SprSetCache=&set;
+@@ -4026,6 +4143,18 @@ namespace Comfy::Diva3D
+ 							}
+ 						}
+ 					}
++					// Converted mod songs can name a second dance (the Chance Time success
++					// one) that their single-motion archive does not hold. Keep the full-song
++					// dance running on its own clock; faces still follow the named motion.
++					double bodyFrame = frame;
++					if (chartHasBranches && performerCount == 1 && charaMotions.size() == 1 &&
++						name != pvMeta.motionNames[ci].end() && name->second.rfind("CMN_", 0) != 0 &&
++						!editMotions.count(name->second) &&
++						(set == motDb.motionSlots.end() || !set->second.count(name->second)))
++					{
++						for (const auto& ev : dscMotionEvents)
++							if (ev.charaId == ci) { bodyFrame = std::max(0.0, time - ev.originSec) * 60.0; break; }
++					}
+ 					vec3 pos(0.0f); f32 yaw = 0.0f;
+ 					for (const auto& mv : dscMikuMoveEvents) if (mv.charaId == ci && mv.dscSec <= time + 1e-5) pos = mv.pos;
+ 					for (const auto& rv : dscMikuRotEvents) if (rv.charaId == ci && rv.dscSec <= time + 1e-5) yaw = rv.rotYRad;
+@@ -4061,7 +4190,7 @@ namespace Comfy::Diva3D
+ 					}
+ 					if (advance && cutWind.scale!=0 && ci==0 && envTraceScene)
+ 						std::printf("[WIND] %s %.6f %.6f %.6f\n",lightStage.c_str(),windForce.x,windForce.y,windForce.z);
+-					charaRigs[ci].Evaluate(clip, static_cast<f32>(frame), advance ? 1.0f / 60.0f : 0.0f,
++					charaRigs[ci].Evaluate(clip, static_cast<f32>(bodyFrame), advance ? 1.0f / 60.0f : 0.0f,
+ 						root, mouthOpen[ci], mouthWide[ci], blinkAmt, expressions.Sample(ci, exprFrame,track,float(frame)), hands, faceClip, motionId);
+ 				};
+ 				const auto tick = static_cast<long long>(std::floor(dscSec * 60.0 + 1e-7));
+@@ -4152,6 +4281,7 @@ namespace Comfy::Diva3D
  			}
  
  			const auto c2 = kProf ? Clock::now() : Clock::time_point{};
@@ -245,7 +439,7 @@ index 1a63845..9b59699 100644
  			renderer.EndFrame();
  			const auto c3 = kProf ? Clock::now() : Clock::time_point{};
  			if (kProf)
-@@ -4498,14 +4605,205 @@ namespace Comfy::Diva3D
+@@ -4498,14 +4628,205 @@ namespace Comfy::Diva3D
  		return false;
  	}
  
@@ -1074,8 +1268,37 @@ index 0000000..195726f
 +		return effects;
 +	}
 +}
+diff --git a/PortableDsc/src/ModSongPack.cpp b/PortableDsc/src/ModSongPack.cpp
+index b708a25..87fadcf 100644
+--- a/PortableDsc/src/ModSongPack.cpp
++++ b/PortableDsc/src/ModSongPack.cpp
+@@ -395,6 +395,10 @@ namespace Comfy::PortableDsc
+             song.title = get("song_name");
+             song.titleEnglish = get("song_name_en");
+             song.audio = LocalPath(root, get("song_file_name"));
++            song.effectSeFile = get("effect_se_file_name");
++            const int effectCount = std::clamp(Integer(get("effect_se_name_list.length"), 0), 0, 64);
++            for (int i = 0; i < effectCount; ++i)
++                song.effectSeNames.push_back(get("effect_se_name_list." + std::to_string(i)));
+             const int alternateCount = std::clamp(Integer(get("another_song.length"), 0), 0, 64);
+             for (int i = 0; i < alternateCount; ++i) {
+                 const auto key = "another_song." + std::to_string(i) + ".";
+diff --git a/PortableDsc/src/ModSongPack.h b/PortableDsc/src/ModSongPack.h
+index a504305..4cc97ec 100644
+--- a/PortableDsc/src/ModSongPack.h
++++ b/PortableDsc/src/ModSongPack.h
+@@ -27,6 +27,9 @@ namespace Comfy::PortableDsc
+         std::array<ModChart, 5> charts;
+         std::map<int, std::string> lyrics, lyricsEnglish;
+         std::vector<AlternateSong> alternateSongs;
++        // Sounds the chart plays with SE_EFFECT, in the order it numbers them.
++        std::string effectSeFile;
++        std::vector<std::string> effectSeNames;
+     };
+ 
+     // Global mounted mod/ROM roots shared across all packs (by pv_id, stage, module, 2D artwork).
 diff --git a/PortableDsc/src/PlaySession.cpp b/PortableDsc/src/PlaySession.cpp
-index d41c4cf..acc24fc 100644
+index d41c4cf..912fc06 100644
 --- a/PortableDsc/src/PlaySession.cpp
 +++ b/PortableDsc/src/PlaySession.cpp
 @@ -167,6 +167,7 @@ namespace Comfy::PortableDsc
@@ -1102,14 +1325,51 @@ index d41c4cf..acc24fc 100644
                              EmitOneShot("se_ft_game_chance_success_01", playbackTime);
                          }
                          ProcessHoldForPair(p, playbackTime);
+@@ -1148,6 +1151,14 @@ namespace Comfy::PortableDsc
+         soundEvents.push_back(std::move(event));
+     }
+ 
++    void PlaySession::SetSongEffects(std::vector<SongEffect> effects)
++    {
++        songEffects = std::move(effects);
++        // Decode ahead of time so nothing stalls when the sound is due.
++        for (const auto& effect : songEffects)
++            EmitOneShot("load" + effect.name, 0.0);
++    }
++
+     void PlaySession::EmitOneShot(std::string name, double time, f32 volume)
+     {
+         SoundEvent event {};
+@@ -1617,6 +1628,16 @@ namespace Comfy::PortableDsc
+         // Commands stay queued until the host consumes them with
+         // ClearCommands()/gameCommands(), so a restart issued between frames
+         // can never be dropped.
++        // Skip over jumps (seeks, practice restarts) instead of playing a backlog.
++        if (playbackTime > lastPlaybackTime && playbackTime - lastPlaybackTime < 0.5)
++        {
++            for (const auto& effect : songEffects)
++            {
++                if (effect.time <= lastPlaybackTime || effect.time > playbackTime) continue;
++                if (effect.branch == 0 || (effect.branch == 1) == ChanceFailed())
++                    EmitOneShot(effect.name, playbackTime);
++            }
++        }
+         lastPlaybackTime = playbackTime;
+ 
+         const bool playbackThisFrame = playing;
 diff --git a/PortableDsc/src/PlaySession.h b/PortableDsc/src/PlaySession.h
-index 90e39b2..09d43fa 100644
+index 90e39b2..742bc6f 100644
 --- a/PortableDsc/src/PlaySession.h
 +++ b/PortableDsc/src/PlaySession.h
-@@ -497,6 +497,15 @@ namespace Comfy::PortableDsc
+@@ -497,6 +497,20 @@ namespace Comfy::PortableDsc
          // Host reports the song voice state; drives pause fade and autoplay.
          void SetPlaying(bool value);
          bool IsPlaying() const { return playing; }
++        // A sound the chart plays at a set time. branch: 0 always, 1 failure, 2 success.
++        // name is "songfx:<archive><tab><clip>".
++        struct SongEffect { double time = 0.0; int branch = 0; std::string name; };
++        void SetSongEffects(std::vector<SongEffect> effects);
++
 +        // True while the chart has a chance note that has not been hit successfully.
 +        bool ChanceFailed() const
 +        {
@@ -1122,11 +1382,59 @@ index 90e39b2..09d43fa 100644
  
          // deltaSeconds is the real frame delta (Gui::GetIO().DeltaTime in the
          // source) used by the autoplay threshold, slider speed and fades.
-@@ -583,6 +592,7 @@ namespace Comfy::PortableDsc
+@@ -583,6 +597,8 @@ namespace Comfy::PortableDsc
          i32 pauseOptionCursor = 0;
          double pauseMenuElapsed = 0.0;
          f32 chanceSuccessElapsed = -1.0f;
 +        bool chanceSucceeded = false;
++        std::vector<SongEffect> songEffects;
          PauseSettings pauseSettings {};
          GameModifiers modifiers {};
          i32 resultCursor = 0;
+diff --git a/PortableDsc/src/PortableSfxEngine.cpp b/PortableDsc/src/PortableSfxEngine.cpp
+index 69a84c0..9d37a97 100644
+--- a/PortableDsc/src/PortableSfxEngine.cpp
++++ b/PortableDsc/src/PortableSfxEngine.cpp
+@@ -130,6 +130,28 @@ namespace Comfy::PortableDsc
+         }
+     }
+ 
++	bool LoadSongEffect(const std::string& farcPath, const std::string& name, PcmSound& out)
++	{
++		auto farc = IO::FArc::Open(farcPath);
++		if (!farc) return false;
++		std::string fileName = name + ".diva";
++		float volume = 1.0f;
++		if (const auto* prop = farc->FindFile("property.txt"))
++		{
++			auto bytes = prop->ReadArray();
++			Database::SfxDB db;
++			if (bytes) db.Parse(bytes.get(), prop->OriginalSize);
++			for (const auto& entry : db.Entries)
++				if (entry.Name == name) { fileName = entry.FileName; volume = entry.Volume; }
++		}
++		const auto* clip = farc->FindFile(fileName);
++		if (!clip || clip->OriginalSize < 64 || clip->OriginalSize > 16 * 1024 * 1024) return false;
++		auto bytes = clip->ReadArray();
++		if (!bytes || !DecodeDiva(bytes.get(), clip->OriginalSize, out)) return false;
++		out.baseVolume = volume;
++		return true;
++	}
++
+ 	bool DevRomSfxBank::LoadFromDevRom(ButtonAudio& outAudio, const ButtonSfxIDs& ids)
+ 	{
+ 		loadedArchiveCount = 0;
+diff --git a/PortableDsc/src/PortableSfxEngine.h b/PortableDsc/src/PortableSfxEngine.h
+index 121a771..6b9b770 100644
+--- a/PortableDsc/src/PortableSfxEngine.h
++++ b/PortableDsc/src/PortableSfxEngine.h
+@@ -16,6 +16,9 @@ namespace Comfy::PortableDsc
+ 		u32 sliderTouchID = 0;
+ 	};
+ 
++	// Decodes one named clip from a song's effect archive (.diva entries).
++	bool LoadSongEffect(const std::string& farcPath, const std::string& name, PcmSound& out);
++
+ 	struct DevRomSfxBank
+ 	{
+ 		std::array<Database::GmBtnSfxDB, EnumCount<Database::GmBtnSfxType>()> btnSfxDBs;

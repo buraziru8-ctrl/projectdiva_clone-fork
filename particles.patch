@@ -1,8 +1,24 @@
 diff --git a/AndroidPort/app/src/main/cpp/GameJni.cpp b/AndroidPort/app/src/main/cpp/GameJni.cpp
-index 6cd3447..bf9559c 100644
+index 6cd3447..fca4d40 100644
 --- a/AndroidPort/app/src/main/cpp/GameJni.cpp
 +++ b/AndroidPort/app/src/main/cpp/GameJni.cpp
-@@ -1969,6 +1969,8 @@ Java_org_comfy_port_MainActivity_renderDrawFrame(JNIEnv*, jobject, jboolean draw
+@@ -1877,6 +1877,7 @@ Java_org_comfy_port_MainActivity_renderDrawFrame(JNIEnv*, jobject, jboolean draw
+     int aaNow=0;
+     bool megaMixNow = false;
+     double songTimeNow = 0.0;
++    bool chanceFailed = false;
+     bool needLoad3d = false;
+     bool wantUnload3d = false;
+     int loadPvId = -1;
+@@ -1907,6 +1908,7 @@ Java_org_comfy_port_MainActivity_renderDrawFrame(JNIEnv*, jobject, jboolean draw
+         megaMixNow = frontend.settings.megaMix;
+         if (hasGame)
+             songTimeNow = game->PlaybackTime() + currentChartSongOffset;
++        chanceFailed = hasGame && game->ChanceFailed();
+         if (resultActive) pv3dAttempted = false;
+         wantUnload3d = (!hasGame || resultActive || (curScreen != 4 && curScreen != 5));
+         if ((curScreen == 4 || curScreen == 5) && hasGame && !resultActive && !pv3dAttempted)
+@@ -1969,6 +1971,8 @@ Java_org_comfy_port_MainActivity_renderDrawFrame(JNIEnv*, jobject, jboolean draw
                  pv3d.SetTextureQuality(texQNow);
                  pv3d.SetRomRoots(loadRomRoots);
                  pv3d.SetModuleOverrides(loadOverrides);
@@ -11,8 +27,16 @@ index 6cd3447..bf9559c 100644
                  if (!pv3d.LoadPV(loadPvId, loadRoot, loadChart))
                      __android_log_print(ANDROID_LOG_WARN, "ComfyGame", "3D LoadPV(%d) failed: %s", loadPvId, pv3d.LastError().c_str());
                  else
+@@ -1994,6 +1998,7 @@ Java_org_comfy_port_MainActivity_renderDrawFrame(JNIEnv*, jobject, jboolean draw
+     {
+         pv3d.SetAntiAliasing(aaNow);
+         pv3d.SetMegaMix(megaMixNow);
++        pv3d.SetChanceResult(!chanceFailed);
+         pv3d.RenderAtSongTime(songTimeNow, sw, sh);
+         localBackend->SetViewport(sw, sh);
+         rendered3d = true;
 diff --git a/PortableDsc/src/Diva3DPvPlayer.cpp b/PortableDsc/src/Diva3DPvPlayer.cpp
-index 1a63845..8811c02 100644
+index 1a63845..9b59699 100644
 --- a/PortableDsc/src/Diva3DPvPlayer.cpp
 +++ b/PortableDsc/src/Diva3DPvPlayer.cpp
 @@ -21,6 +21,7 @@
@@ -49,7 +73,86 @@ index 1a63845..8811c02 100644
  		bool loaded = false;
  		int currentPvId = -1;
  		std::string lastError;
-@@ -1034,6 +1047,21 @@ namespace Comfy::Diva3D
+@@ -814,6 +827,68 @@ namespace Comfy::Diva3D
+ 			}
+ 		}
+ 
++		// A chart can carry two versions of everything after Chance Time. The one
++		// in use lives in the normal members, the other one waits here.
++		struct Timeline {
++			decltype(Impl::charaColorCues) charaColor;
++			decltype(Impl::toonCues) toon;
++			decltype(Impl::editCameras) cameraEdits;
++			decltype(Impl::movieVisibility) movie;
++			decltype(Impl::effects) sceneEffects;
++			decltype(Impl::itemEvents) items;
++			decltype(Impl::handCues) hands;
++			decltype(Impl::cameraCues) cameras;
++			decltype(Impl::dscMotionEvents) motions;
++			decltype(Impl::dscFieldEvents) fields;
++			decltype(Impl::dscSceneFadeEvents) fades;
++			decltype(Impl::dscPartsDispEvents) partsDisp;
++			decltype(Impl::dscMikuDispEvents) mikuDisp;
++			decltype(Impl::dscMikuMoveEvents) mikuMove;
++			decltype(Impl::dscMikuRotEvents) mikuRot;
++			decltype(Impl::dscCharaSizeEvents) charaSize;
++			decltype(Impl::dscOsageMoveCancelEvents) osage;
++			decltype(Impl::dscMouthEvents) mouths;
++			ExpressionBank::Performer performers[kMaxPerformers];
++		};
++		Timeline otherTimeline;
++		bool chartHasBranches = false;
++		bool showingSuccess = true;
++
++		void SwapTimeline()
++		{
++			auto& o = otherTimeline;
++			charaColorCues.swap(o.charaColor);
++			toonCues.swap(o.toon);
++			editCameras.swap(o.cameraEdits);
++			movieVisibility.swap(o.movie);
++			effects.swap(o.sceneEffects);
++			itemEvents.swap(o.items);
++			handCues.swap(o.hands);
++			cameraCues.swap(o.cameras);
++			dscMotionEvents.swap(o.motions);
++			dscFieldEvents.swap(o.fields);
++			dscSceneFadeEvents.swap(o.fades);
++			dscPartsDispEvents.swap(o.partsDisp);
++			dscMikuDispEvents.swap(o.mikuDisp);
++			dscMikuMoveEvents.swap(o.mikuMove);
++			dscMikuRotEvents.swap(o.mikuRot);
++			dscCharaSizeEvents.swap(o.charaSize);
++			dscOsageMoveCancelEvents.swap(o.osage);
++			dscMouthEvents.swap(o.mouths);
++			for (int i = 0; i < kMaxPerformers; ++i)
++				std::swap(expressions.performers[i], o.performers[i]);
++		}
++
++		void SetChanceResult(bool success)
++		{
++			if (!chartHasBranches || success == showingSuccess) return;
++			SwapTimeline();
++			showingSuccess = success;
++			// Field and camera-cut state is cached by position in the list.
++			cachedFieldEventCount = -1;
++			cutField = -1;
++		}
++
+ 		void UnloadPV()
+ 		{
+ 			#ifdef _WIN32
+@@ -881,6 +956,9 @@ namespace Comfy::Diva3D
+ 			dscMouthEvents.clear();
+ 			dscMotionEvents.clear();
+ 			dscSceneFadeEvents.clear();
++			otherTimeline = {};
++			chartHasBranches = false;
++			showingSuccess = true;
+ 			stageRenderTexIds.clear();
+ 			stageObjColliderMap.clear();
+ 			renderer.SetLiveStageTexIds(stageRenderTexIds);
+@@ -1034,6 +1112,21 @@ namespace Comfy::Diva3D
  								else if (sub=="light_frame") fld.lightFrame=std::atoi(val.c_str());
  								else if (sub == "light") fld.light = val;
  								else if (sub == "npr_type") fld.nprType = std::atoi(val.c_str());
@@ -71,7 +174,70 @@ index 1a63845..8811c02 100644
  								else if (sub.rfind("auth_3d_list.", 0) == 0 && sub != "auth_3d_list.length")
  								{
  									const size_t idx = static_cast<size_t>(std::atoi(sub.c_str() + 13));
-@@ -4152,6 +4180,7 @@ namespace Comfy::Diva3D
+@@ -2415,6 +2508,14 @@ namespace Comfy::Diva3D
+ 				PortableDsc::Chart chart;
+ 				std::string err;
+ 				if (!PortableDsc::LoadFile(PortableDsc::PathToUtf8(dscPath), chart, err)) continue;
++				chartHasBranches = std::any_of(chart.commands.begin(), chart.commands.end(), [](const auto& c) {
++					return c.Type == PVCommandType::PVBranchMode && static_cast<int>(c.Param[0]) != 0;
++				});
++				// 0 = common, 1 = failure, 2 = success. The success version is read last
++				// so it is the active one until the game reports otherwise.
++				for (int skipBranch = chartHasBranches ? 2 : 1; skipBranch >= 1; --skipBranch)
++				{
++				if (chartHasBranches && skipBranch == 1) SwapTimeline();
+ 				double curT = 0.0;
+ 				bool gotMusic = false, gotCam = false;
+ 				int branch = 0, activePart[3] = { -1, -1, -1 };
+@@ -2426,7 +2527,7 @@ namespace Comfy::Diva3D
+ 						curT = static_cast<i32>(cmd.Param[0]) / 100000.0;
+ 					else if (cmd.Type == PVCommandType::PVBranchMode)
+ 						branch = static_cast<int>(cmd.Param[0]);
+-					else if (branch == 1) continue;
++					else if (branch == skipBranch) continue;
+ 					else if (cmd.Type == PVCommandType::CharaColor) {
+ 						const int actor = int(cmd.Param[0]);
+ 						if (actor >= 0 && actor < kMaxPerformers)
+@@ -2626,6 +2727,7 @@ namespace Comfy::Diva3D
+ 						}
+ 					}
+ 				}
++				}
+ 				break;
+ 			}
+ 
+@@ -2645,7 +2747,9 @@ namespace Comfy::Diva3D
+ 			LoadItems(pvId);
+ 			for (int ci=0;ci<loadPerformers;++ci) {
+ 				std::unordered_set<std::string> registered;
+-				for (const auto& cue:itemEvents) {
++				auto allItems = itemEvents;
++				allItems.insert(allItems.end(), otherTimeline.items.begin(), otherTimeline.items.end());
++				for (const auto& cue:allItems) {
+ 					if (cue.actor!=ci || cue.side<0 || cue.side>1) continue;
+ 					auto name=HandModel(ci,cue.side,cue.index);
+ 					if (name.empty() || !registered.insert(name).second) continue;
+@@ -2664,7 +2768,9 @@ namespace Comfy::Diva3D
+ 
+ 				// Only open the costume's OPD archive when this chart uses edit motions.
+ 				std::unordered_map<std::string,int> wantedOpd;
+-				for (const auto& ev : dscMotionEvents) {
++				auto allMotions = dscMotionEvents;
++				allMotions.insert(allMotions.end(), otherTimeline.motions.begin(), otherTimeline.motions.end());
++				for (const auto& ev : allMotions) {
+ 					if (ev.charaId != ci) continue;
+ 					const auto it = pvMeta.motionNames[ci].find(ev.motionId);
+ 					if (it != pvMeta.motionNames[ci].end() && ToLower(it->second).rfind("cmn_",0)==0)
+@@ -3074,7 +3180,7 @@ namespace Comfy::Diva3D
+ 
+ 		void LoadItems(int pvId)
+ 		{
+-			if (itemEvents.empty()) return;
++			if (itemEvents.empty() && otherTimeline.items.empty()) return;
+ 			std::unordered_map<std::string,std::string> handObjects[2];
+ 			std::ifstream in(FindAsset("hand_item_data.txt"));
+ 			std::unordered_map<std::string,std::string> table;
+@@ -4152,6 +4258,7 @@ namespace Comfy::Diva3D
  			}
  
  			const auto c2 = kProf ? Clock::now() : Clock::time_point{};
@@ -79,7 +245,7 @@ index 1a63845..8811c02 100644
  			renderer.EndFrame();
  			const auto c3 = kProf ? Clock::now() : Clock::time_point{};
  			if (kProf)
-@@ -4498,14 +4527,200 @@ namespace Comfy::Diva3D
+@@ -4498,14 +4605,205 @@ namespace Comfy::Diva3D
  		return false;
  	}
  
@@ -268,6 +434,11 @@ index 1a63845..8811c02 100644
 +		return true;
 +	}
 +
++	void Diva3DPvPlayer::SetChanceResult(bool success)
++	{
++		if (impl) impl->SetChanceResult(success);
++	}
++
 +	void Diva3DPvPlayer::SetEffectReportFile(const std::string& path)
 +	{
 +		if (impl) impl->effectReportPath = path;
@@ -283,15 +454,17 @@ index 1a63845..8811c02 100644
  
  	bool Diva3DPvPlayer::IsInitialized() const { return impl && impl->glInitialized; }
 diff --git a/PortableDsc/src/Diva3DPvPlayer.h b/PortableDsc/src/Diva3DPvPlayer.h
-index a28558b..b9e850c 100644
+index a28558b..367ab16 100644
 --- a/PortableDsc/src/Diva3DPvPlayer.h
 +++ b/PortableDsc/src/Diva3DPvPlayer.h
-@@ -60,6 +60,8 @@ namespace Comfy::Diva3D
+@@ -60,6 +60,10 @@ namespace Comfy::Diva3D
  		// Loads 3D stage, character module, animations, expressions, lighting, IBL, and 2D AET PV overlays.
  		bool LoadPV(int pvId, const std::string& perSongRomRoot = {}, const std::string& chartPathOverride = {});
  		void UnloadPV();
 +		// Text file that receives the particle report after each successful LoadPV.
 +		void SetEffectReportFile(const std::string& path);
++		// Picks the success or failure version of a chart with Chance Time branches.
++		void SetChanceResult(bool success);
  
  		bool IsInitialized() const;
  		bool IsLoaded() const;
@@ -901,3 +1074,59 @@ index 0000000..195726f
 +		return effects;
 +	}
 +}
+diff --git a/PortableDsc/src/PlaySession.cpp b/PortableDsc/src/PlaySession.cpp
+index d41c4cf..acc24fc 100644
+--- a/PortableDsc/src/PlaySession.cpp
++++ b/PortableDsc/src/PlaySession.cpp
+@@ -167,6 +167,7 @@ namespace Comfy::PortableDsc
+ 
+         lastPlaybackTime = startTime;
+         chanceSuccessElapsed = -1.0f;
++        chanceSucceeded = false;
+         playing = true;
+ 
+         commands.push_back({ SessionCommandType::SeekSong, false, startTime });
+@@ -957,6 +958,7 @@ namespace Comfy::PortableDsc
+                             [](const auto& t) { return t.flags.IsChance; }))
+                         {
+                             chanceSuccessElapsed = 0.0f;
++                            chanceSucceeded = true;
+                             EmitOneShot("se_ft_game_chance_success_01", time);
+                         }
+                     }
+@@ -1052,6 +1054,7 @@ namespace Comfy::PortableDsc
+                             [](const auto& t) { return t.flags.IsChance; }))
+                         {
+                             chanceSuccessElapsed = 0.0f;
++                            chanceSucceeded = true;
+                             EmitOneShot("se_ft_game_chance_success_01", playbackTime);
+                         }
+                         ProcessHoldForPair(p, playbackTime);
+diff --git a/PortableDsc/src/PlaySession.h b/PortableDsc/src/PlaySession.h
+index 90e39b2..09d43fa 100644
+--- a/PortableDsc/src/PlaySession.h
++++ b/PortableDsc/src/PlaySession.h
+@@ -497,6 +497,15 @@ namespace Comfy::PortableDsc
+         // Host reports the song voice state; drives pause fade and autoplay.
+         void SetPlaying(bool value);
+         bool IsPlaying() const { return playing; }
++        // True while the chart has a chance note that has not been hit successfully.
++        bool ChanceFailed() const
++        {
++            if (chanceSucceeded) return false;
++            for (const auto& pair : pairs)
++                for (std::size_t i = 0; i < pair.targetCount; ++i)
++                    if (pair.targets[i].flags.IsChance) return true;
++            return false;
++        }
+ 
+         // deltaSeconds is the real frame delta (Gui::GetIO().DeltaTime in the
+         // source) used by the autoplay threshold, slider speed and fades.
+@@ -583,6 +592,7 @@ namespace Comfy::PortableDsc
+         i32 pauseOptionCursor = 0;
+         double pauseMenuElapsed = 0.0;
+         f32 chanceSuccessElapsed = -1.0f;
++        bool chanceSucceeded = false;
+         PauseSettings pauseSettings {};
+         GameModifiers modifiers {};
+         i32 resultCursor = 0;

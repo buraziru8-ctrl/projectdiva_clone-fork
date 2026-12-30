@@ -40,6 +40,22 @@ jobs:
           sed -i "s/substringBefore('-')\$/substringBefore('-').replace(\"armeabi\", \"arm\")/" app/build.gradle.kts
           grep -n 'replace("armeabi", "arm")' app/build.gradle.kts
 
+      # This second app name lives in the release manifest.
+      - name: Rename the song provider
+        working-directory: AndroidPort
+        run: |
+          sed -i 's/android:authorities="org.comfy.port.songs"/android:authorities="org.comfy.port.mod.songs"/' app/src/release/AndroidManifest.xml
+          grep -n 'org.comfy.port.mod.songs' app/src/release/AndroidManifest.xml
+
+      # Same key on every build, so new builds update the app and keep its data.
+      - name: Restore the signing key
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          test -n "$SIGNING_KEY" || { echo "::error::Add the SIGNING_KEY secret first"; exit 1; }
+          mkdir -p "$HOME/.android"
+          echo "$SIGNING_KEY" | base64 --decode > "$HOME/.android/debug.keystore"
+
       - name: Build APK
         working-directory: AndroidPort
         run: bash ./gradlew :app:assembleRelease --no-daemon --stacktrace

@@ -153,7 +153,7 @@ index 5961b1f..61832f2 100644
          AAudioStream* stream = nullptr;
          int requestedRate, rate, requestedBurst, burst = 0, lastXruns = 0;
 diff --git a/PortableDsc/src/Diva3DPvPlayer.cpp b/PortableDsc/src/Diva3DPvPlayer.cpp
-index 1a63845..b080108 100644
+index 1a63845..df2728f 100644
 --- a/PortableDsc/src/Diva3DPvPlayer.cpp
 +++ b/PortableDsc/src/Diva3DPvPlayer.cpp
 @@ -21,6 +21,7 @@
@@ -453,7 +453,7 @@ index 1a63845..b080108 100644
  			renderer.EndFrame();
  			const auto c3 = kProf ? Clock::now() : Clock::time_point{};
  			if (kProf)
-@@ -4498,14 +4633,205 @@ namespace Comfy::Diva3D
+@@ -4498,14 +4633,217 @@ namespace Comfy::Diva3D
  		return false;
  	}
  
@@ -546,14 +546,26 @@ index 1a63845..b080108 100644
 +				const auto field = pvMeta.fields.find(ev.fieldId);
 +				if (field == pvMeta.fields.end() || field->second.playEffects.empty()) continue;
 +				const float frame = static_cast<float>((dscSec - ev.dscSec) * 60.0);
-+				const double end = ei + 1 < dscFieldEvents.size() ? std::min(dscFieldEvents[ei + 1].dscSec, dscSec) : dscSec;
-+				const float active = static_cast<float>((end - ev.dscSec) * 60.0);
 +				for (size_t n = 0; n < field->second.playEffects.size(); ++n)
 +				{
 +					const auto found = particleByName.find(field->second.playEffects[n]);
 +					if (found == particleByName.end()) continue;
 +					const auto& effect = particleFiles[found->second.first].effects[found->second.second];
-+					if (frame >= Glitter::EffectDuration(effect)) continue;
++					// An effect runs to the end of the first cue that lists it in stop_eff_list,
++					// or to the end of the song if none does.
++					double end = dscSec;
++					for (size_t j = ei; j + 1 < dscFieldEvents.size(); ++j)
++					{
++						const auto stop = pvMeta.fields.find(dscFieldEvents[j].fieldId);
++						if (stop == pvMeta.fields.end()) continue;
++						const auto& names = stop->second.stopEffects;
++						if (std::find(names.begin(), names.end(), field->second.playEffects[n]) == names.end()) continue;
++						end = std::min(dscFieldEvents[j + 1].dscSec, dscSec);
++						break;
++					}
++					const float active = static_cast<float>((end - ev.dscSec) * 60.0);
++					// Particles already in the air finish after the stop.
++					if (frame - active >= Glitter::EffectDuration(effect)) continue;
 +					Glitter::Simulate(effect, frame, active, static_cast<u32>(ei * 2654435761u + n * 40503u), sprites, 4000);
 +				}
 +			}
@@ -843,10 +855,10 @@ index 62c34ea..96693ad 100644
  		void PrepareFogMap();
 diff --git a/PortableDsc/src/GlitterEffect.h b/PortableDsc/src/GlitterEffect.h
 new file mode 100644
-index 0000000..f8b0495
+index 0000000..a744630
 --- /dev/null
 +++ b/PortableDsc/src/GlitterEffect.h
-@@ -0,0 +1,325 @@
+@@ -0,0 +1,333 @@
 +#pragma once
 +// First-pass particle effects: billboard quads with a fade curve and a texture sheet.
 +// Field offsets were worked out from version 3 PTCL / version 2 EMIT data, using
@@ -929,7 +941,7 @@ index 0000000..f8b0495
 +		}
 +	}
 +
-+	inline bool ReadParticle(const Section& s, Particle& p)
++	inline bool ReadParticle(const Section& s, Particle& p, const std::vector<std::uint32_t>& textures)
 +	{
 +		if (s.dataSize < 0x110) return false;
 +		const std::uint8_t* d = s.data;
@@ -953,22 +965,28 @@ index 0000000..f8b0495
 +		p.directionRandom = ReadV3(d + 0x7C);
 +		p.acceleration = ReadV3(d + 0x88) + ReadV3(d + 0x94); // gravity + acceleration
 +		p.accelerationRandom = ReadV3(d + 0xA0);
-+		p.textureHash = ReadU32(d + 0xD4);
-+		for (int i = 0; i < 4; ++i) p.color[i] = d[0xDC + i] / 255.0f;
-+		p.blend = int(ReadU32(d + 0xE0));
-+		p.splitU = int(ReadU32(d + 0xE8));
-+		p.splitV = int(ReadU32(d + 0xEC));
-+		p.uvType = int(ReadU32(d + 0xF0));
-+		p.uvIndex = std::int16_t(d[0xF4] | (d[0xF5] << 8));
-+		p.uvStep = std::int16_t(d[0xF6] | (d[0xF7] << 8));
-+		p.uvStart = int(ReadU32(d + 0xF8));
-+		p.uvEnd = int(ReadU32(d + 0xFC));
++		// Two record layouts exist: in one, everything from the texture id on sits 8 bytes
++		// earlier. The texture list tells them apart.
++		auto known = [&](std::size_t at) {
++			return std::find(textures.begin(), textures.end(), ReadU32(d + at)) != textures.end();
++		};
++		const std::uint8_t* t = !known(0xD4) && known(0xCC) ? d - 8 : d;
++		p.textureHash = ReadU32(t + 0xD4);
++		for (int i = 0; i < 4; ++i) p.color[i] = t[0xDC + i] / 255.0f;
++		p.blend = int(ReadU32(t + 0xE0));
++		p.splitU = int(ReadU32(t + 0xE8));
++		p.splitV = int(ReadU32(t + 0xEC));
++		p.uvType = int(ReadU32(t + 0xF0));
++		p.uvIndex = std::int16_t(t[0xF4] | (t[0xF5] << 8));
++		p.uvStep = std::int16_t(t[0xF6] | (t[0xF7] << 8));
++		p.uvStart = int(ReadU32(t + 0xF8));
++		p.uvEnd = int(ReadU32(t + 0xFC));
 +		for (const Section& child : Children(s))
 +			if (child.Is("ANIM")) ReadAlphaCurve(child, p.alpha);
 +		return p.life > 0 && p.life < 100000 && p.splitU > 0 && p.splitU <= 64 && p.splitV > 0 && p.splitV <= 64;
 +	}
 +
-+	inline bool ReadEmitter(const Section& s, Emitter& e)
++	inline bool ReadEmitter(const Section& s, Emitter& e, const std::vector<std::uint32_t>& textures)
 +	{
 +		if (s.dataSize < 0x70) return false;
 +		const std::uint8_t* d = s.data;
@@ -986,7 +1004,7 @@ index 0000000..f8b0495
 +		for (const Section& child : Children(s))
 +		{
 +			Particle particle;
-+			if (child.Is("PTCL") && ReadParticle(child, particle)) e.particles.push_back(std::move(particle));
++			if (child.Is("PTCL") && ReadParticle(child, particle, textures)) e.particles.push_back(std::move(particle));
 +		}
 +		return true;
 +	}
@@ -998,14 +1016,16 @@ index 0000000..f8b0495
 +		Section root;
 +		if (!ReadSection(bytes, size, root) || !root.Is("DVEF")) return file;
 +		std::size_t index = 0;
++		// The texture list is read first: the particle records are checked against it.
 +		for (const Section& s : Children(root))
-+		{
 +			if (s.Is("DVRS") && s.dataSize >= 8)
 +			{
 +				const std::size_t count = ReadU32(s.data);
 +				for (std::size_t i = 0; i < count && 8 + (i + 1) * 8 <= s.dataSize; ++i)
 +					file.textureHashes.push_back(ReadU32(s.data + 8 + i * 8));
 +			}
++		for (const Section& s : Children(root))
++		{
 +			if (!s.Is("EFCT")) continue;
 +			Effect effect;
 +			if (index < names.size()) effect.name = names[index];
@@ -1014,7 +1034,7 @@ index 0000000..f8b0495
 +			for (const Section& child : Children(s))
 +			{
 +				Emitter emitter;
-+				if (child.Is("EMIT") && ReadEmitter(child, emitter)) effect.emitters.push_back(std::move(emitter));
++				if (child.Is("EMIT") && ReadEmitter(child, emitter, file.textureHashes)) effect.emitters.push_back(std::move(emitter));
 +			}
 +			file.effects.push_back(std::move(effect));
 +		}

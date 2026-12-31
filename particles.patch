@@ -855,10 +855,10 @@ index 62c34ea..96693ad 100644
  		void PrepareFogMap();
 diff --git a/PortableDsc/src/GlitterEffect.h b/PortableDsc/src/GlitterEffect.h
 new file mode 100644
-index 0000000..a744630
+index 0000000..a2df8eb
 --- /dev/null
 +++ b/PortableDsc/src/GlitterEffect.h
-@@ -0,0 +1,333 @@
+@@ -0,0 +1,348 @@
 +#pragma once
 +// First-pass particle effects: billboard quads with a fade curve and a texture sheet.
 +// Field offsets were worked out from version 3 PTCL / version 2 EMIT data, using
@@ -897,6 +897,7 @@ index 0000000..a744630
 +		std::uint32_t textureHash = 0;
 +		int blend = 1, splitU = 1, splitV = 1, uvType = 0, uvIndex = 0, uvStep = 0, uvStart = 0, uvEnd = -1;
 +		std::vector<Key> alpha;
++		std::vector<Key> scale; // size multiplier over the particle's life
 +	};
 +
 +	struct Emitter
@@ -921,11 +922,11 @@ index 0000000..a744630
 +		std::vector<std::uint32_t> textureHashes; // same order as the textures in the .drs
 +	};
 +
-+	inline void ReadAlphaCurve(const Section& animation, std::vector<Key>& out)
++	inline void ReadCurve(const Section& animation, std::uint32_t type, std::vector<Key>& out)
 +	{
 +		for (const Section& curve : Children(animation))
 +		{
-+			if (!curve.Is("CURV") || curve.dataSize < 4 || ReadU32(curve.data) != 13) continue;
++			if (!curve.Is("CURV") || curve.dataSize < 4 || ReadU32(curve.data) != type) continue;
 +			for (const Section& keys : Children(curve))
 +			{
 +				if (!keys.Is("KEYS")) continue;
@@ -982,7 +983,11 @@ index 0000000..a744630
 +		p.uvStart = int(ReadU32(t + 0xF8));
 +		p.uvEnd = int(ReadU32(t + 0xFC));
 +		for (const Section& child : Children(s))
-+			if (child.Is("ANIM")) ReadAlphaCurve(child, p.alpha);
++			if (child.Is("ANIM"))
++			{
++				ReadCurve(child, 9, p.scale);
++				ReadCurve(child, 13, p.alpha);
++			}
 +		return p.life > 0 && p.life < 100000 && p.splitU > 0 && p.splitU <= 64 && p.splitV > 0 && p.splitV <= 64;
 +	}
 +
@@ -1163,11 +1168,21 @@ index 0000000..a744630
 +						s.width = p.scaleX + random.Range(p.scaleRandomX);
 +						s.height = (p.flags & 0x10) ? s.width : p.scaleY + random.Range(p.scaleRandomY);
 +						const int pivot = std::clamp(p.pivot, 0, 8);
++						if (!p.scale.empty())
++						{
++							const float grow = std::max(0.0f, Sample(p.scale, age));
++							s.width *= grow;
++							s.height *= grow;
++						}
 +						s.offsetX = (1 - pivot % 3) * s.width * 0.5f;
 +						s.offsetY = (pivot / 3 - 1) * s.height * 0.5f;
 +						s.angle = p.rotation + random.Range(p.rotationRandom) + (p.spin + random.Range(p.spinRandom)) * age;
 +						for (int c = 0; c < 4; ++c) s.color[c] = p.color[c];
-+						s.color[3] *= std::clamp(Sample(p.alpha, age), 0.0f, 1.0f);
++						const float fade = std::max(0.0f, Sample(p.alpha, age));
++						// Above 1 means brighter than the texture, which additive layers can show.
++						if (p.blend == 2 && fade > 1.0f)
++							for (int c = 0; c < 3; ++c) s.color[c] *= fade;
++						s.color[3] *= std::min(fade, 1.0f);
 +
 +						const int cells = p.splitU * p.splitV;
 +						const int last = p.uvEnd >= 0 ? std::min(p.uvEnd, cells - 1) : cells - 1;

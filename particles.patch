@@ -153,7 +153,7 @@ index 5961b1f..61832f2 100644
          AAudioStream* stream = nullptr;
          int requestedRate, rate, requestedBurst, burst = 0, lastXruns = 0;
 diff --git a/PortableDsc/src/Diva3DPvPlayer.cpp b/PortableDsc/src/Diva3DPvPlayer.cpp
-index 1a63845..273b6ae 100644
+index 1a63845..87d1e50 100644
 --- a/PortableDsc/src/Diva3DPvPlayer.cpp
 +++ b/PortableDsc/src/Diva3DPvPlayer.cpp
 @@ -21,6 +21,7 @@
@@ -503,15 +503,17 @@ index 1a63845..273b6ae 100644
  						root, mouthOpen[ci], mouthWide[ci], blinkAmt, expressions.Sample(ci, exprFrame,track,float(frame)), hands, faceClip, motionId);
  				};
  				const auto tick = static_cast<long long>(std::floor(dscSec * 60.0 + 1e-7));
-@@ -4152,6 +4294,7 @@ namespace Comfy::Diva3D
+@@ -4152,6 +4294,9 @@ namespace Comfy::Diva3D
  			}
  
  			const auto c2 = kProf ? Clock::now() : Clock::time_point{};
-+			QueueParticleFrame(dscSec);
++			// A cue showing the video alone has no stage weather; rain left over from the verse
++			// would otherwise keep falling across it.
++			if (!movieOnly) QueueParticleFrame(dscSec);
  			renderer.EndFrame();
  			const auto c3 = kProf ? Clock::now() : Clock::time_point{};
  			if (kProf)
-@@ -4498,14 +4641,217 @@ namespace Comfy::Diva3D
+@@ -4498,14 +4643,217 @@ namespace Comfy::Diva3D
  		return false;
  	}
  

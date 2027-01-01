@@ -153,7 +153,7 @@ index 5961b1f..61832f2 100644
          AAudioStream* stream = nullptr;
          int requestedRate, rate, requestedBurst, burst = 0, lastXruns = 0;
 diff --git a/PortableDsc/src/Diva3DPvPlayer.cpp b/PortableDsc/src/Diva3DPvPlayer.cpp
-index 1a63845..fd36296 100644
+index 1a63845..e798d87 100644
 --- a/PortableDsc/src/Diva3DPvPlayer.cpp
 +++ b/PortableDsc/src/Diva3DPvPlayer.cpp
 @@ -21,6 +21,7 @@
@@ -460,18 +460,25 @@ index 1a63845..fd36296 100644
  			auto resolveAnimTiming = [&](const std::string& name, bool isLoopTrack, double& outStartSec, f32& outStartFrame) {
  				if (isLoopTrack) { outStartSec = stageStart; outStartFrame = 0.0f; return; }
  				auto itS = cachedAnimStartSec.find(name);
-@@ -3593,6 +3724,10 @@ namespace Comfy::Diva3D
+@@ -3593,7 +3724,17 @@ namespace Comfy::Diva3D
  				frameLight.charaDiffuse *= 0.92f;
  				frameLight.charaSpecular *= 0.92f;
  			}
 +			// Melt: the white outfit looks flat in the neon-pillar cuts, so light that Miku
 +			// more strongly there (face, hair and outfit). The stage itself is unchanged.
-+			if (currentPvId == 701 && wantedStage == "STGPV701S01" && dscSec >= 72.6 && dscSec < 136.33)
-+				frameLight.performerGain = 1.6f;
++			// Melt is pv_005 in the song database; 701 only numbers its chart and stage files.
++			const bool meltNeonCut = currentPvId == 5 && wantedStage == "STGPV701S01" &&
++				dscSec >= 72.6 && dscSec < 136.33;
++			if (meltNeonCut)
++				frameLight.performerGain = 1.3f;
              ApplyMegaMix(frameLight);
++			// The original lights her from the viewer's side; ours came from behind in these shots.
++			if (meltNeonCut && glm::length(cam.eye - cam.target) > 1e-4f)
++				frameLight.charaLightDir = glm::normalize(glm::normalize(cam.eye - cam.target) + vec3(0, 0.35f, 0));
              // Catch the Wave: add a small performer fill for backlit toon cuts.
              // Keep blackouts, stage shading and the non-NPR light rig intact.
-@@ -3621,6 +3756,8 @@ namespace Comfy::Diva3D
+             if (currentPvId == 268 && frameLight.nprType == 1) {
+@@ -3621,6 +3762,8 @@ namespace Comfy::Diva3D
  			}
  			bool drewAetBack = drawLayers(0, !drewMovieBack);
  			renderer.BeginFrame(cam, frameLight, drewAetBack || drewMovieBack);
@@ -480,7 +487,7 @@ index 1a63845..fd36296 100644
  
  			// Auxiliary geometry can also be referenced by animated AUTH_3D tracks.
  			// It must never occlude the stage in the main camera pass.
-@@ -3776,7 +3913,13 @@ namespace Comfy::Diva3D
+@@ -3776,7 +3919,13 @@ namespace Comfy::Diva3D
  					double st = activeFieldStartDsc; f32 sf = 0.0f;
  					resolveAnimTiming(an, ti < loopTrackCount, st, sf);
  					const auto& anim = stageAnims[itIdx->second];
@@ -495,7 +502,7 @@ index 1a63845..fd36296 100644
  				}
  			}
  			else if (pvMeta.fields.empty())
-@@ -3805,6 +3948,7 @@ namespace Comfy::Diva3D
+@@ -3805,6 +3954,7 @@ namespace Comfy::Diva3D
  				for (auto& key:parts->second) {
  					if (animatedStageObjNames.count(key) || auxiliaryMesh(key)) continue;
  					auto ov=objMatOverrides.find(key);
@@ -503,7 +510,7 @@ index 1a63845..fd36296 100644
  					const GpuObj* objPtr = stageObjByName.at(key);
  					trackStageCol(objPtr, mat4(1), true);
  					renderer.DrawSingleObj(*objPtr,mat4(1),false,nullptr,
-@@ -3813,7 +3957,7 @@ namespace Comfy::Diva3D
+@@ -3813,7 +3963,7 @@ namespace Comfy::Diva3D
  			} else
  			for (const auto& stg : stageSets)
  			{
@@ -512,7 +519,7 @@ index 1a63845..fd36296 100644
  				if (!wantedStageLow.empty() && stg.cpu && !stg.gpu->objects.empty())
  				{
  					const std::string setLow = ToLower(stg.cpu->Name);
-@@ -4026,6 +4170,18 @@ namespace Comfy::Diva3D
+@@ -4026,6 +4176,18 @@ namespace Comfy::Diva3D
  							}
  						}
  					}
@@ -531,7 +538,7 @@ index 1a63845..fd36296 100644
  					vec3 pos(0.0f); f32 yaw = 0.0f;
  					for (const auto& mv : dscMikuMoveEvents) if (mv.charaId == ci && mv.dscSec <= time + 1e-5) pos = mv.pos;
  					for (const auto& rv : dscMikuRotEvents) if (rv.charaId == ci && rv.dscSec <= time + 1e-5) yaw = rv.rotYRad;
-@@ -4061,7 +4217,7 @@ namespace Comfy::Diva3D
+@@ -4061,7 +4223,7 @@ namespace Comfy::Diva3D
  					}
  					if (advance && cutWind.scale!=0 && ci==0 && envTraceScene)
  						std::printf("[WIND] %s %.6f %.6f %.6f\n",lightStage.c_str(),windForce.x,windForce.y,windForce.z);
@@ -540,7 +547,7 @@ index 1a63845..fd36296 100644
  						root, mouthOpen[ci], mouthWide[ci], blinkAmt, expressions.Sample(ci, exprFrame,track,float(frame)), hands, faceClip, motionId);
  				};
  				const auto tick = static_cast<long long>(std::floor(dscSec * 60.0 + 1e-7));
-@@ -4152,6 +4308,15 @@ namespace Comfy::Diva3D
+@@ -4152,6 +4314,15 @@ namespace Comfy::Diva3D
  			}
  
  			const auto c2 = kProf ? Clock::now() : Clock::time_point{};
@@ -556,7 +563,7 @@ index 1a63845..fd36296 100644
  			renderer.EndFrame();
  			const auto c3 = kProf ? Clock::now() : Clock::time_point{};
  			if (kProf)
-@@ -4498,14 +4663,239 @@ namespace Comfy::Diva3D
+@@ -4498,14 +4669,239 @@ namespace Comfy::Diva3D
  		return false;
  	}
  

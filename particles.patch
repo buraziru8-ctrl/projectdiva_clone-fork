@@ -153,7 +153,7 @@ index 5961b1f..61832f2 100644
          AAudioStream* stream = nullptr;
          int requestedRate, rate, requestedBurst, burst = 0, lastXruns = 0;
 diff --git a/PortableDsc/src/Diva3DPvPlayer.cpp b/PortableDsc/src/Diva3DPvPlayer.cpp
-index 1a63845..3e27c6e 100644
+index 1a63845..273b6ae 100644
 --- a/PortableDsc/src/Diva3DPvPlayer.cpp
 +++ b/PortableDsc/src/Diva3DPvPlayer.cpp
 @@ -21,6 +21,7 @@
@@ -164,17 +164,7 @@ index 1a63845..3e27c6e 100644
  #include "DivaA3DC.h"
  #include "DivaMotion.h"
  #include "DivaSkinBlocks.h"
-@@ -261,6 +262,9 @@ namespace Comfy::Diva3D
- 		struct PvFieldDef
- 		{
- 			std::string stage;
-+			// Set when one pv_field file lists this cue with no stage and no 3D tracks of its own.
-+			// Another file's values survive the merge, so they must not cover a background movie.
-+			bool bare = false;
- 			struct Cue { std::string name; int frame = -3; };
- 			std::vector<Cue> layers[3];
- 			int lightFrame = -3;
-@@ -268,6 +272,9 @@ namespace Comfy::Diva3D
+@@ -268,6 +269,9 @@ namespace Comfy::Diva3D
  			i32 nprType = 0;
  			std::vector<std::string> auth3dList;
  			std::vector<i32> auth3dFrameList;
@@ -184,7 +174,7 @@ index 1a63845..3e27c6e 100644
  		};
  
  		struct PvFieldEvent  { double dscSec = 0.0; int fieldId = 1; };
-@@ -294,6 +301,7 @@ namespace Comfy::Diva3D
+@@ -294,6 +298,7 @@ namespace Comfy::Diva3D
  		struct PvMetadata
  		{
  			int pvId = -1;
@@ -192,7 +182,7 @@ index 1a63845..3e27c6e 100644
  			std::string title;
  			std::string stageName;
  			std::unordered_map<int, std::string> motionNames[kMaxPerformers];
-@@ -323,6 +331,15 @@ namespace Comfy::Diva3D
+@@ -323,6 +328,15 @@ namespace Comfy::Diva3D
  		bool forceMegaMix = false;
          bool toonProfileLoaded = false;
  		bool glInitialized = false;
@@ -208,7 +198,7 @@ index 1a63845..3e27c6e 100644
  		bool loaded = false;
  		int currentPvId = -1;
  		std::string lastError;
-@@ -814,6 +831,68 @@ namespace Comfy::Diva3D
+@@ -814,6 +828,68 @@ namespace Comfy::Diva3D
  			}
  		}
  
@@ -277,7 +267,7 @@ index 1a63845..3e27c6e 100644
  		void UnloadPV()
  		{
  			#ifdef _WIN32
-@@ -881,6 +960,9 @@ namespace Comfy::Diva3D
+@@ -881,6 +957,9 @@ namespace Comfy::Diva3D
  			dscMouthEvents.clear();
  			dscMotionEvents.clear();
  			dscSceneFadeEvents.clear();
@@ -287,15 +277,15 @@ index 1a63845..3e27c6e 100644
  			stageRenderTexIds.clear();
  			stageObjColliderMap.clear();
  			renderer.SetLiveStageTexIds(stageRenderTexIds);
-@@ -938,6 +1020,7 @@ namespace Comfy::Diva3D
+@@ -938,6 +1017,7 @@ namespace Comfy::Diva3D
  				std::ifstream in(p);
  				if (!in) return;
  				std::string line;
-+				std::unordered_map<int, bool> ownScene;
++				std::unordered_set<int> ownFields;
  				while (std::getline(in, line))
  				{
  					if (line.rfind("\xEF\xBB\xBF", 0) == 0) line.erase(0, 3);
-@@ -964,6 +1047,8 @@ namespace Comfy::Diva3D
+@@ -964,6 +1044,8 @@ namespace Comfy::Diva3D
  						if (std::find(pvMeta.frameTextures.begin(), pvMeta.frameTextures.end(), ft) == pvMeta.frameTextures.end())
  							pvMeta.frameTextures.push_back(ft);
  					}
@@ -304,15 +294,17 @@ index 1a63845..3e27c6e 100644
  					else if (key == "song_name_en" && !val.empty()) pvMeta.title = val;
  					else if (key == "song_name" && pvMeta.title.empty()) pvMeta.title = val;
  					else if (key.rfind("motion.", 0) == 0)
-@@ -1004,6 +1089,7 @@ namespace Comfy::Diva3D
+@@ -1004,6 +1086,9 @@ namespace Comfy::Diva3D
  							if (fid > 0)
  							{
  								auto& fld = pvMeta.fields[fid];
-+								ownScene[fid] |= sub == "stage" || sub.rfind("auth_3d_list.", 0) == 0;
++								// A later pv_field replaces the whole cue. Merging key by key would keep
++								// the base game's stage, 3D tracks and title card in a remade PV.
++								if (ownFields.insert(fid).second) fld = PvFieldDef{};
  								if (sub == "stage")
  								{
  									fld.stage = val;
-@@ -1034,6 +1120,21 @@ namespace Comfy::Diva3D
+@@ -1034,6 +1119,21 @@ namespace Comfy::Diva3D
  								else if (sub=="light_frame") fld.lightFrame=std::atoi(val.c_str());
  								else if (sub == "light") fld.light = val;
  								else if (sub == "npr_type") fld.nprType = std::atoi(val.c_str());
@@ -334,16 +326,7 @@ index 1a63845..3e27c6e 100644
  								else if (sub.rfind("auth_3d_list.", 0) == 0 && sub != "auth_3d_list.length")
  								{
  									const size_t idx = static_cast<size_t>(std::atoi(sub.c_str() + 13));
-@@ -1056,6 +1157,8 @@ namespace Comfy::Diva3D
- 						}
- 					}
- 				}
-+				for (const auto& [fid, has] : ownScene)
-+					if (!has) pvMeta.fields[fid].bare = true;
- 			};
- 			if (isOfficialSong) {
- 				std::ifstream aft(AftRom()/"pv_db.txt");
-@@ -2083,7 +2186,12 @@ namespace Comfy::Diva3D
+@@ -2083,7 +2183,12 @@ namespace Comfy::Diva3D
  				if (rawName.empty()) return;
  				const std::string low = ToLower(rawName);
  				const std::string stem = StripStageSubSuffix(low);
@@ -357,7 +340,7 @@ index 1a63845..3e27c6e 100644
  				addUnique(fieldStageFiles, "objset/" + low + ".farc");
  				addUnique(fieldStageFiles, "objset/" + low + "hrc.farc");
  			};
-@@ -2415,6 +2523,14 @@ namespace Comfy::Diva3D
+@@ -2415,6 +2520,14 @@ namespace Comfy::Diva3D
  				PortableDsc::Chart chart;
  				std::string err;
  				if (!PortableDsc::LoadFile(PortableDsc::PathToUtf8(dscPath), chart, err)) continue;
@@ -372,7 +355,7 @@ index 1a63845..3e27c6e 100644
  				double curT = 0.0;
  				bool gotMusic = false, gotCam = false;
  				int branch = 0, activePart[3] = { -1, -1, -1 };
-@@ -2426,7 +2542,7 @@ namespace Comfy::Diva3D
+@@ -2426,7 +2539,7 @@ namespace Comfy::Diva3D
  						curT = static_cast<i32>(cmd.Param[0]) / 100000.0;
  					else if (cmd.Type == PVCommandType::PVBranchMode)
  						branch = static_cast<int>(cmd.Param[0]);
@@ -381,7 +364,7 @@ index 1a63845..3e27c6e 100644
  					else if (cmd.Type == PVCommandType::CharaColor) {
  						const int actor = int(cmd.Param[0]);
  						if (actor >= 0 && actor < kMaxPerformers)
-@@ -2626,6 +2742,7 @@ namespace Comfy::Diva3D
+@@ -2626,6 +2739,7 @@ namespace Comfy::Diva3D
  						}
  					}
  				}
@@ -389,7 +372,7 @@ index 1a63845..3e27c6e 100644
  				break;
  			}
  
-@@ -2645,7 +2762,9 @@ namespace Comfy::Diva3D
+@@ -2645,7 +2759,9 @@ namespace Comfy::Diva3D
  			LoadItems(pvId);
  			for (int ci=0;ci<loadPerformers;++ci) {
  				std::unordered_set<std::string> registered;
@@ -400,7 +383,7 @@ index 1a63845..3e27c6e 100644
  					if (cue.actor!=ci || cue.side<0 || cue.side>1) continue;
  					auto name=HandModel(ci,cue.side,cue.index);
  					if (name.empty() || !registered.insert(name).second) continue;
-@@ -2664,7 +2783,9 @@ namespace Comfy::Diva3D
+@@ -2664,7 +2780,9 @@ namespace Comfy::Diva3D
  
  				// Only open the costume's OPD archive when this chart uses edit motions.
  				std::unordered_map<std::string,int> wantedOpd;
@@ -411,7 +394,7 @@ index 1a63845..3e27c6e 100644
  					if (ev.charaId != ci) continue;
  					const auto it = pvMeta.motionNames[ci].find(ev.motionId);
  					if (it != pvMeta.motionNames[ci].end() && ToLower(it->second).rfind("cmn_",0)==0)
-@@ -2721,8 +2842,13 @@ namespace Comfy::Diva3D
+@@ -2721,8 +2839,13 @@ namespace Comfy::Diva3D
  			if (renderer2D && glBackend2D)
  			{
  				char aetRel[64], sprRel[64];
@@ -427,7 +410,7 @@ index 1a63845..3e27c6e 100644
  				// The AET script and its sprite atlas must come from the SAME mounted root.
  				// Sprite indices are authored per build, so pairing an AET from one layer with
  				// a sprite set from another (e.g. PS4 3D + Switch 2D) resolves every object to
-@@ -3074,7 +3200,7 @@ namespace Comfy::Diva3D
+@@ -3074,7 +3197,7 @@ namespace Comfy::Diva3D
  
  		void LoadItems(int pvId)
  		{
@@ -436,7 +419,7 @@ index 1a63845..3e27c6e 100644
  			std::unordered_map<std::string,std::string> handObjects[2];
  			std::ifstream in(FindAsset("hand_item_data.txt"));
  			std::unordered_map<std::string,std::string> table;
-@@ -3248,10 +3374,13 @@ namespace Comfy::Diva3D
+@@ -3248,10 +3371,13 @@ namespace Comfy::Diva3D
  				auto best=src.SprSetCache==&set ? src.SprCache : nullptr;
  				if (!best) {
  					const auto name=ToLower(src.Name);
@@ -452,13 +435,12 @@ index 1a63845..3e27c6e 100644
  					}
  					if (envTraceScene) std::printf("[SPR] %s -> %s\n",src.Name.c_str(),best ? best->Name.c_str() : "missing");
  					src.SprSetCache=&set;
-@@ -3453,11 +3582,12 @@ namespace Comfy::Diva3D
+@@ -3453,11 +3579,12 @@ namespace Comfy::Diva3D
  				return drawn;
  			};
  
--			const auto& wantedStage = (curField && !curField->stage.empty()) ? curField->stage : pvMeta.stageName;
-+			const bool movieCovers = curField && curField->bare && showMovie && movieSurfaceBack && currentMovieTex != 0;
-+			const auto& wantedStage = (curField && !movieCovers && !curField->stage.empty()) ? curField->stage : pvMeta.stageName;
++			const bool movieCovers = curField && curField->stage.empty() && showMovie && movieSurfaceBack && currentMovieTex != 0;
+ 			const auto& wantedStage = (curField && !curField->stage.empty()) ? curField->stage : pvMeta.stageName;
  			auto& activeTracks = scratchActiveTracks;
  			activeTracks.clear();
  			size_t loopTrackCount = 0;
@@ -467,16 +449,16 @@ index 1a63845..3e27c6e 100644
  				if (auto loops=stageLoops.find(ToLower(wantedStage));loops!=stageLoops.end()) {
  					for (const auto& name:loops->second) {
  						if (std::any_of(curField->auth3dList.begin(),curField->auth3dList.end(),
-@@ -3621,6 +3751,8 @@ namespace Comfy::Diva3D
+@@ -3621,6 +3748,8 @@ namespace Comfy::Diva3D
  			}
  			bool drewAetBack = drawLayers(0, !drewMovieBack);
  			renderer.BeginFrame(cam, frameLight, drewAetBack || drewMovieBack);
 +			// A cue that names no stage while the back movie plays wants the movie alone behind.
-+			const bool movieOnly = drewMovieBack && curField && (movieCovers || curField->stage.empty());
++			const bool movieOnly = drewMovieBack && curField && curField->stage.empty();
  
  			// Auxiliary geometry can also be referenced by animated AUTH_3D tracks.
  			// It must never occlude the stage in the main camera pass.
-@@ -3805,6 +3937,7 @@ namespace Comfy::Diva3D
+@@ -3805,6 +3934,7 @@ namespace Comfy::Diva3D
  				for (auto& key:parts->second) {
  					if (animatedStageObjNames.count(key) || auxiliaryMesh(key)) continue;
  					auto ov=objMatOverrides.find(key);
@@ -484,7 +466,7 @@ index 1a63845..3e27c6e 100644
  					const GpuObj* objPtr = stageObjByName.at(key);
  					trackStageCol(objPtr, mat4(1), true);
  					renderer.DrawSingleObj(*objPtr,mat4(1),false,nullptr,
-@@ -3813,7 +3946,7 @@ namespace Comfy::Diva3D
+@@ -3813,7 +3943,7 @@ namespace Comfy::Diva3D
  			} else
  			for (const auto& stg : stageSets)
  			{
@@ -493,7 +475,7 @@ index 1a63845..3e27c6e 100644
  				if (!wantedStageLow.empty() && stg.cpu && !stg.gpu->objects.empty())
  				{
  					const std::string setLow = ToLower(stg.cpu->Name);
-@@ -4026,6 +4159,18 @@ namespace Comfy::Diva3D
+@@ -4026,6 +4156,18 @@ namespace Comfy::Diva3D
  							}
  						}
  					}
@@ -512,7 +494,7 @@ index 1a63845..3e27c6e 100644
  					vec3 pos(0.0f); f32 yaw = 0.0f;
  					for (const auto& mv : dscMikuMoveEvents) if (mv.charaId == ci && mv.dscSec <= time + 1e-5) pos = mv.pos;
  					for (const auto& rv : dscMikuRotEvents) if (rv.charaId == ci && rv.dscSec <= time + 1e-5) yaw = rv.rotYRad;
-@@ -4061,7 +4206,7 @@ namespace Comfy::Diva3D
+@@ -4061,7 +4203,7 @@ namespace Comfy::Diva3D
  					}
  					if (advance && cutWind.scale!=0 && ci==0 && envTraceScene)
  						std::printf("[WIND] %s %.6f %.6f %.6f\n",lightStage.c_str(),windForce.x,windForce.y,windForce.z);
@@ -521,7 +503,7 @@ index 1a63845..3e27c6e 100644
  						root, mouthOpen[ci], mouthWide[ci], blinkAmt, expressions.Sample(ci, exprFrame,track,float(frame)), hands, faceClip, motionId);
  				};
  				const auto tick = static_cast<long long>(std::floor(dscSec * 60.0 + 1e-7));
-@@ -4152,6 +4297,7 @@ namespace Comfy::Diva3D
+@@ -4152,6 +4294,7 @@ namespace Comfy::Diva3D
  			}
  
  			const auto c2 = kProf ? Clock::now() : Clock::time_point{};
@@ -529,7 +511,7 @@ index 1a63845..3e27c6e 100644
  			renderer.EndFrame();
  			const auto c3 = kProf ? Clock::now() : Clock::time_point{};
  			if (kProf)
-@@ -4498,14 +4644,217 @@ namespace Comfy::Diva3D
+@@ -4498,14 +4641,217 @@ namespace Comfy::Diva3D
  		return false;
  	}
  

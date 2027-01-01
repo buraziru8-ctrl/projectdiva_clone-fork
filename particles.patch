@@ -153,7 +153,7 @@ index 5961b1f..61832f2 100644
          AAudioStream* stream = nullptr;
          int requestedRate, rate, requestedBurst, burst = 0, lastXruns = 0;
 diff --git a/PortableDsc/src/Diva3DPvPlayer.cpp b/PortableDsc/src/Diva3DPvPlayer.cpp
-index 1a63845..00772c4 100644
+index 1a63845..17dc821 100644
 --- a/PortableDsc/src/Diva3DPvPlayer.cpp
 +++ b/PortableDsc/src/Diva3DPvPlayer.cpp
 @@ -21,6 +21,7 @@
@@ -460,23 +460,28 @@ index 1a63845..00772c4 100644
  			auto resolveAnimTiming = [&](const std::string& name, bool isLoopTrack, double& outStartSec, f32& outStartFrame) {
  				if (isLoopTrack) { outStartSec = stageStart; outStartFrame = 0.0f; return; }
  				auto itS = cachedAnimStartSec.find(name);
-@@ -3594,6 +3725,15 @@ namespace Comfy::Diva3D
+@@ -3593,6 +3724,20 @@ namespace Comfy::Diva3D
+ 				frameLight.charaDiffuse *= 0.92f;
  				frameLight.charaSpecular *= 0.92f;
  			}
-             ApplyMegaMix(frameLight);
-+			// Melt: the white outfit looks flat in the neon-pillar cuts, so give the performer
-+			// a fill light that drifts between the pink and cyan of the pillars.
++			// Melt: in the neon-pillar cuts the white-outfit Miku gets the same performer
++			// lighting as the Miku on the rainbow stage, which lights her face and hair.
++			renderer.SetPerformerProbe({});
 +			if (currentPvId == 701 && wantedStage == "STGPV701S01" && dscSec >= 72.6 && dscSec < 136.33) {
-+				const f32 sway = static_cast<f32>(std::sin(dscSec * 2.2));
-+				const vec3 tint(1.0f + 0.07f * sway, 1.0f, 1.0f - 0.05f * sway);
-+				frameLight.charaDiffuse *= tint * 1.4f;
-+				frameLight.charaAmbient += tint * 0.12f;
-+				frameLight.charaSpecular *= 1.25f;
++				if (auto lit = stageLightingCache.find("stgpv701s02"); lit != stageLightingCache.end()) {
++					const auto& entry = lit->second;
++					frameLight.charaDiffuse = entry.lighting.charaDiffuse;
++					frameLight.charaAmbient = entry.lighting.charaAmbient;
++					frameLight.charaSpecular = entry.lighting.charaSpecular;
++					frameLight.charaLightDir = entry.lighting.charaLightDir;
++					if (entry.hasIbl)
++						renderer.SetPerformerProbe(entry.iblKey, entry.iblChara ? &frameLight : nullptr);
++				}
 +			}
+             ApplyMegaMix(frameLight);
              // Catch the Wave: add a small performer fill for backlit toon cuts.
              // Keep blackouts, stage shading and the non-NPR light rig intact.
-             if (currentPvId == 268 && frameLight.nprType == 1) {
-@@ -3621,6 +3761,8 @@ namespace Comfy::Diva3D
+@@ -3621,6 +3766,8 @@ namespace Comfy::Diva3D
  			}
  			bool drewAetBack = drawLayers(0, !drewMovieBack);
  			renderer.BeginFrame(cam, frameLight, drewAetBack || drewMovieBack);
@@ -485,7 +490,7 @@ index 1a63845..00772c4 100644
  
  			// Auxiliary geometry can also be referenced by animated AUTH_3D tracks.
  			// It must never occlude the stage in the main camera pass.
-@@ -3776,7 +3918,13 @@ namespace Comfy::Diva3D
+@@ -3776,7 +3923,13 @@ namespace Comfy::Diva3D
  					double st = activeFieldStartDsc; f32 sf = 0.0f;
  					resolveAnimTiming(an, ti < loopTrackCount, st, sf);
  					const auto& anim = stageAnims[itIdx->second];
@@ -500,7 +505,7 @@ index 1a63845..00772c4 100644
  				}
  			}
  			else if (pvMeta.fields.empty())
-@@ -3805,6 +3953,7 @@ namespace Comfy::Diva3D
+@@ -3805,6 +3958,7 @@ namespace Comfy::Diva3D
  				for (auto& key:parts->second) {
  					if (animatedStageObjNames.count(key) || auxiliaryMesh(key)) continue;
  					auto ov=objMatOverrides.find(key);
@@ -508,7 +513,7 @@ index 1a63845..00772c4 100644
  					const GpuObj* objPtr = stageObjByName.at(key);
  					trackStageCol(objPtr, mat4(1), true);
  					renderer.DrawSingleObj(*objPtr,mat4(1),false,nullptr,
-@@ -3813,7 +3962,7 @@ namespace Comfy::Diva3D
+@@ -3813,7 +3967,7 @@ namespace Comfy::Diva3D
  			} else
  			for (const auto& stg : stageSets)
  			{
@@ -517,7 +522,7 @@ index 1a63845..00772c4 100644
  				if (!wantedStageLow.empty() && stg.cpu && !stg.gpu->objects.empty())
  				{
  					const std::string setLow = ToLower(stg.cpu->Name);
-@@ -4026,6 +4175,18 @@ namespace Comfy::Diva3D
+@@ -4026,6 +4180,18 @@ namespace Comfy::Diva3D
  							}
  						}
  					}
@@ -536,7 +541,7 @@ index 1a63845..00772c4 100644
  					vec3 pos(0.0f); f32 yaw = 0.0f;
  					for (const auto& mv : dscMikuMoveEvents) if (mv.charaId == ci && mv.dscSec <= time + 1e-5) pos = mv.pos;
  					for (const auto& rv : dscMikuRotEvents) if (rv.charaId == ci && rv.dscSec <= time + 1e-5) yaw = rv.rotYRad;
-@@ -4061,7 +4222,7 @@ namespace Comfy::Diva3D
+@@ -4061,7 +4227,7 @@ namespace Comfy::Diva3D
  					}
  					if (advance && cutWind.scale!=0 && ci==0 && envTraceScene)
  						std::printf("[WIND] %s %.6f %.6f %.6f\n",lightStage.c_str(),windForce.x,windForce.y,windForce.z);
@@ -545,7 +550,7 @@ index 1a63845..00772c4 100644
  						root, mouthOpen[ci], mouthWide[ci], blinkAmt, expressions.Sample(ci, exprFrame,track,float(frame)), hands, faceClip, motionId);
  				};
  				const auto tick = static_cast<long long>(std::floor(dscSec * 60.0 + 1e-7));
-@@ -4152,6 +4313,15 @@ namespace Comfy::Diva3D
+@@ -4152,6 +4318,15 @@ namespace Comfy::Diva3D
  			}
  
  			const auto c2 = kProf ? Clock::now() : Clock::time_point{};
@@ -561,7 +566,7 @@ index 1a63845..00772c4 100644
  			renderer.EndFrame();
  			const auto c3 = kProf ? Clock::now() : Clock::time_point{};
  			if (kProf)
-@@ -4498,14 +4668,233 @@ namespace Comfy::Diva3D
+@@ -4498,14 +4673,233 @@ namespace Comfy::Diva3D
  		return false;
  	}
  
@@ -813,7 +818,7 @@ index a28558b..367ab16 100644
  		bool IsInitialized() const;
  		bool IsLoaded() const;
 diff --git a/PortableDsc/src/Diva3DRenderer.cpp b/PortableDsc/src/Diva3DRenderer.cpp
-index 17df466..4a6fce9 100644
+index 17df466..4d8da41 100644
 --- a/PortableDsc/src/Diva3DRenderer.cpp
 +++ b/PortableDsc/src/Diva3DRenderer.cpp
 @@ -402,6 +402,32 @@ namespace Comfy::Diva3D
@@ -863,7 +868,26 @@ index 17df466..4a6fce9 100644
  		weatherProgram=LinkProgram(kWeatherVS,kWeatherFS,"StageWeather");
  		if (weatherProgram)
  		{
-@@ -2688,6 +2721,10 @@ void main() {
+@@ -2144,9 +2177,18 @@ void main() {
+         toonProbe = it != cachedIblSets.end() && it->second.hasDiffCoef ? &it->second : nullptr;
+     }
+ 
++	bool Diva3DRenderer::SetPerformerProbe(const std::string& key, SceneLighting* light)
++	{
++		const auto it = cachedIblSets.find(key);
++		performerProbe = it != cachedIblSets.end() && it->second.hasDiffCoef ? &it->second : nullptr;
++		if (performerProbe && light) light->charaLightDir = performerProbe->litDir[0];
++		return performerProbe != nullptr;
++	}
++
+     void Diva3DRenderer::ClearIblCache()
+     {
+         toonProbe = nullptr;
++		performerProbe = nullptr;
+ 		for (auto& [_, e] : cachedIblSets)
+ 			if (e.textures[0]) glDeleteTextures(5, e.textures);
+ 		cachedIblSets.clear();
+@@ -2688,6 +2730,10 @@ void main() {
  		if (fogMapFbo) { gl.DeleteFramebuffers(1,&fogMapFbo); fogMapFbo=0; }
  		if (fogMapTex) { glDeleteTextures(1,&fogMapTex); fogMapTex=0; }
  		if (weatherProgram) { gl.DeleteProgram(weatherProgram); weatherProgram=0; }
@@ -874,7 +898,7 @@ index 17df466..4a6fce9 100644
  		if (focusProgram) { gl.DeleteProgram(focusProgram); focusProgram=0; }
  		if (skyBgProgram) { gl.DeleteProgram(skyBgProgram); skyBgProgram = 0; }
  		if (bgVideoProgram) { gl.DeleteProgram(bgVideoProgram); bgVideoProgram = 0; bgVideoFlipLoc = -1; bgVideoOpaqueLoc = -1; bgVideoUvRectLoc = -1; }
-@@ -3693,6 +3730,84 @@ void main() {
+@@ -3693,6 +3739,84 @@ void main() {
  		gpuSet.texById.clear();
  	}
  
@@ -959,7 +983,16 @@ index 17df466..4a6fce9 100644
  	void Diva3DRenderer::DrawWeather(const StageParticles& fx,int mode)
  	{
  		const bool farLayer=mode==3;
-@@ -5684,6 +5799,7 @@ void main() {
+@@ -4502,7 +4626,7 @@ void main() {
+ 		const bool stageCard = !isCharacter && mat.isStageCard;
+ 		const bool morphing = morphVbo != 0 && !isCharacter &&
+ 			(mat.shaderMode == 0 || mat.shaderMode == 18 || mat.shaderMode == 19);
+-		const auto* probe = isCharacter && curLight.useToonProbe ? toonProbe : nullptr;
++		const auto* probe = !isCharacter ? nullptr : curLight.useToonProbe ? toonProbe : performerProbe;
+         const auto* cubes = probe ? probe->textures : iblTextures;
+         const auto* lightDirs = probe ? probe->litDir : iblLitDir;
+         const auto* lightColors = probe ? probe->litCol : iblLitCol;
+@@ -5684,6 +5808,7 @@ void main() {
  		DrawWeather(curLight.rain,1);
  		DrawWeather(curLight.snow,3);
  		DrawWeather(curLight.snow,2);
@@ -968,7 +1001,7 @@ index 17df466..4a6fce9 100644
  		glDisable(GL_BLEND);
  		glDisable(GL_CULL_FACE);
 diff --git a/PortableDsc/src/Diva3DRenderer.h b/PortableDsc/src/Diva3DRenderer.h
-index 62c34ea..fe56831 100644
+index 62c34ea..b5cb3e0 100644
 --- a/PortableDsc/src/Diva3DRenderer.h
 +++ b/PortableDsc/src/Diva3DRenderer.h
 @@ -1,6 +1,7 @@
@@ -979,7 +1012,17 @@ index 62c34ea..fe56831 100644
  #include <functional>
  #include <memory>
  #include <string>
-@@ -266,6 +267,14 @@ namespace Comfy::Diva3D
+@@ -227,6 +228,9 @@ namespace Comfy::Diva3D
+ 		bool PreloadIbl(const std::string& key, const std::vector<u8>& bytes);
+ 		bool BindCachedIbl(const std::string& key);
+ 		void SetToonProbe(const std::string& key);
++		// Lights the performers with another cached stage's probe; the set keeps its own.
++		// An unknown or empty key turns this off and returns false.
++		bool SetPerformerProbe(const std::string& key, SceneLighting* light = nullptr);
+ 		void ClearIblCache();
+ 
+ 		std::shared_ptr<GpuObjSet> UploadObjSet(const Comfy::Graphics::ObjSet& objSet, bool isCharacter, const ModuleTones* tones=nullptr);
+@@ -266,6 +270,14 @@ namespace Comfy::Diva3D
  		void IncludeShadowCenter(vec3 center) { shadowCenters.push_back(center); }
  		void EndFrame();
  
@@ -994,7 +1037,7 @@ index 62c34ea..fe56831 100644
  		bool CaptureRGBA(std::vector<u8>& outRgba, i32& outW, i32& outH) const;
  
  		i32 Width() const { return fbWidth; }
-@@ -424,6 +433,11 @@ namespace Comfy::Diva3D
+@@ -424,6 +436,11 @@ namespace Comfy::Diva3D
  		std::string glRendererStr;
  
  		u32 weatherProgram=0, fogMapFbo=0, fogMapTex=0;
@@ -1006,6 +1049,14 @@ index 62c34ea..fe56831 100644
  		bool fogMapReady=false;
  		void DrawWeather(const StageParticles& particles, int mode);
  		void PrepareFogMap();
+@@ -538,6 +555,7 @@ namespace Comfy::Diva3D
+ 		};
+ 		std::unordered_map<std::string, CachedIblSet> cachedIblSets;
+ 		const CachedIblSet* toonProbe = nullptr;
++		const CachedIblSet* performerProbe = nullptr;
+ 		void UpdateToneMapLut();
+ 
+ 		i32 activeShadowSize = 768;
 diff --git a/PortableDsc/src/GlitterEffect.h b/PortableDsc/src/GlitterEffect.h
 new file mode 100644
 index 0000000..ce46622

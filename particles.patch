@@ -153,7 +153,7 @@ index 5961b1f..61832f2 100644
          AAudioStream* stream = nullptr;
          int requestedRate, rate, requestedBurst, burst = 0, lastXruns = 0;
 diff --git a/PortableDsc/src/Diva3DPvPlayer.cpp b/PortableDsc/src/Diva3DPvPlayer.cpp
-index 1a63845..6ddc52f 100644
+index 1a63845..00772c4 100644
 --- a/PortableDsc/src/Diva3DPvPlayer.cpp
 +++ b/PortableDsc/src/Diva3DPvPlayer.cpp
 @@ -21,6 +21,7 @@
@@ -460,7 +460,23 @@ index 1a63845..6ddc52f 100644
  			auto resolveAnimTiming = [&](const std::string& name, bool isLoopTrack, double& outStartSec, f32& outStartFrame) {
  				if (isLoopTrack) { outStartSec = stageStart; outStartFrame = 0.0f; return; }
  				auto itS = cachedAnimStartSec.find(name);
-@@ -3621,6 +3752,8 @@ namespace Comfy::Diva3D
+@@ -3594,6 +3725,15 @@ namespace Comfy::Diva3D
+ 				frameLight.charaSpecular *= 0.92f;
+ 			}
+             ApplyMegaMix(frameLight);
++			// Melt: the white outfit looks flat in the neon-pillar cuts, so give the performer
++			// a fill light that drifts between the pink and cyan of the pillars.
++			if (currentPvId == 701 && wantedStage == "STGPV701S01" && dscSec >= 72.6 && dscSec < 136.33) {
++				const f32 sway = static_cast<f32>(std::sin(dscSec * 2.2));
++				const vec3 tint(1.0f + 0.07f * sway, 1.0f, 1.0f - 0.05f * sway);
++				frameLight.charaDiffuse *= tint * 1.4f;
++				frameLight.charaAmbient += tint * 0.12f;
++				frameLight.charaSpecular *= 1.25f;
++			}
+             // Catch the Wave: add a small performer fill for backlit toon cuts.
+             // Keep blackouts, stage shading and the non-NPR light rig intact.
+             if (currentPvId == 268 && frameLight.nprType == 1) {
+@@ -3621,6 +3761,8 @@ namespace Comfy::Diva3D
  			}
  			bool drewAetBack = drawLayers(0, !drewMovieBack);
  			renderer.BeginFrame(cam, frameLight, drewAetBack || drewMovieBack);
@@ -469,7 +485,7 @@ index 1a63845..6ddc52f 100644
  
  			// Auxiliary geometry can also be referenced by animated AUTH_3D tracks.
  			// It must never occlude the stage in the main camera pass.
-@@ -3776,7 +3909,13 @@ namespace Comfy::Diva3D
+@@ -3776,7 +3918,13 @@ namespace Comfy::Diva3D
  					double st = activeFieldStartDsc; f32 sf = 0.0f;
  					resolveAnimTiming(an, ti < loopTrackCount, st, sf);
  					const auto& anim = stageAnims[itIdx->second];
@@ -484,7 +500,7 @@ index 1a63845..6ddc52f 100644
  				}
  			}
  			else if (pvMeta.fields.empty())
-@@ -3805,6 +3944,7 @@ namespace Comfy::Diva3D
+@@ -3805,6 +3953,7 @@ namespace Comfy::Diva3D
  				for (auto& key:parts->second) {
  					if (animatedStageObjNames.count(key) || auxiliaryMesh(key)) continue;
  					auto ov=objMatOverrides.find(key);
@@ -492,7 +508,7 @@ index 1a63845..6ddc52f 100644
  					const GpuObj* objPtr = stageObjByName.at(key);
  					trackStageCol(objPtr, mat4(1), true);
  					renderer.DrawSingleObj(*objPtr,mat4(1),false,nullptr,
-@@ -3813,7 +3953,7 @@ namespace Comfy::Diva3D
+@@ -3813,7 +3962,7 @@ namespace Comfy::Diva3D
  			} else
  			for (const auto& stg : stageSets)
  			{
@@ -501,7 +517,7 @@ index 1a63845..6ddc52f 100644
  				if (!wantedStageLow.empty() && stg.cpu && !stg.gpu->objects.empty())
  				{
  					const std::string setLow = ToLower(stg.cpu->Name);
-@@ -4026,6 +4166,18 @@ namespace Comfy::Diva3D
+@@ -4026,6 +4175,18 @@ namespace Comfy::Diva3D
  							}
  						}
  					}
@@ -520,7 +536,7 @@ index 1a63845..6ddc52f 100644
  					vec3 pos(0.0f); f32 yaw = 0.0f;
  					for (const auto& mv : dscMikuMoveEvents) if (mv.charaId == ci && mv.dscSec <= time + 1e-5) pos = mv.pos;
  					for (const auto& rv : dscMikuRotEvents) if (rv.charaId == ci && rv.dscSec <= time + 1e-5) yaw = rv.rotYRad;
-@@ -4061,7 +4213,7 @@ namespace Comfy::Diva3D
+@@ -4061,7 +4222,7 @@ namespace Comfy::Diva3D
  					}
  					if (advance && cutWind.scale!=0 && ci==0 && envTraceScene)
  						std::printf("[WIND] %s %.6f %.6f %.6f\n",lightStage.c_str(),windForce.x,windForce.y,windForce.z);
@@ -529,7 +545,7 @@ index 1a63845..6ddc52f 100644
  						root, mouthOpen[ci], mouthWide[ci], blinkAmt, expressions.Sample(ci, exprFrame,track,float(frame)), hands, faceClip, motionId);
  				};
  				const auto tick = static_cast<long long>(std::floor(dscSec * 60.0 + 1e-7));
-@@ -4152,6 +4304,15 @@ namespace Comfy::Diva3D
+@@ -4152,6 +4313,15 @@ namespace Comfy::Diva3D
  			}
  
  			const auto c2 = kProf ? Clock::now() : Clock::time_point{};
@@ -545,7 +561,7 @@ index 1a63845..6ddc52f 100644
  			renderer.EndFrame();
  			const auto c3 = kProf ? Clock::now() : Clock::time_point{};
  			if (kProf)
-@@ -4498,14 +4659,231 @@ namespace Comfy::Diva3D
+@@ -4498,14 +4668,233 @@ namespace Comfy::Diva3D
  		return false;
  	}
  
@@ -581,12 +597,14 @@ index 1a63845..6ddc52f 100644
 +			Glitter::File file = Glitter::ReadEffectFile(effects.data(), effects.size(), names);
 +			// Animation curves are used only where checked, so other effects stay as they were:
 +			// falling and colour for rain files, and the sweeping build-up of Melt's rainbow.
++			// Only the rain is drawn as flat planes; elsewhere particles keep facing the camera.
 +			if (set.size() < 5 || set.compare(set.size() - 5, 5, "_rain") != 0)
 +				for (auto& effect : file.effects)
 +				{
 +					const bool rainbow = effect.name == "eff_pv701_c071_200";
 +					for (auto& emitter : effect.emitters)
 +					{
++						emitter.flat = false;
 +						if (!rainbow)
 +							for (int c = 0; c < 3; ++c) { emitter.move[c].clear(); emitter.turn[c].clear(); }
 +						for (auto& particle : emitter.particles)
@@ -795,7 +813,7 @@ index a28558b..367ab16 100644
  		bool IsInitialized() const;
  		bool IsLoaded() const;
 diff --git a/PortableDsc/src/Diva3DRenderer.cpp b/PortableDsc/src/Diva3DRenderer.cpp
-index 17df466..74515d5 100644
+index 17df466..4a6fce9 100644
 --- a/PortableDsc/src/Diva3DRenderer.cpp
 +++ b/PortableDsc/src/Diva3DRenderer.cpp
 @@ -402,6 +402,32 @@ namespace Comfy::Diva3D
@@ -856,7 +874,7 @@ index 17df466..74515d5 100644
  		if (focusProgram) { gl.DeleteProgram(focusProgram); focusProgram=0; }
  		if (skyBgProgram) { gl.DeleteProgram(skyBgProgram); skyBgProgram = 0; }
  		if (bgVideoProgram) { gl.DeleteProgram(bgVideoProgram); bgVideoProgram = 0; bgVideoFlipLoc = -1; bgVideoOpaqueLoc = -1; bgVideoUvRectLoc = -1; }
-@@ -3693,6 +3730,79 @@ void main() {
+@@ -3693,6 +3730,84 @@ void main() {
  		gpuSet.texById.clear();
  	}
  
@@ -901,7 +919,12 @@ index 17df466..74515d5 100644
 +			{
 +				const f32 x = (k[0] - 0.5f) * s.width + s.offsetX;
 +				const f32 y = (k[1] - 0.5f) * s.height + s.offsetY;
-+				out.push_back({ eye.x + x * c - y * sn, eye.y + x * sn + y * c, eye.z,
++				const f32 rx = x * c - y * sn, ry = x * sn + y * c;
++				// Camera-facing quads are built in view space, flat ones in the world's XY plane.
++				const vec4 corner = s.flat
++					? curView * vec4(s.position.x + rx, s.position.y + ry, s.position.z, 1.0f)
++					: vec4(eye.x + rx, eye.y + ry, eye.z, 1.0f);
++				out.push_back({ corner.x, corner.y, corner.z,
 +					s.u + k[0] * s.du, s.v + k[1] * s.dv, s.color[0], s.color[1], s.color[2], s.color[3] });
 +			}
 +		}
@@ -936,7 +959,7 @@ index 17df466..74515d5 100644
  	void Diva3DRenderer::DrawWeather(const StageParticles& fx,int mode)
  	{
  		const bool farLayer=mode==3;
-@@ -5684,6 +5794,7 @@ void main() {
+@@ -5684,6 +5799,7 @@ void main() {
  		DrawWeather(curLight.rain,1);
  		DrawWeather(curLight.snow,3);
  		DrawWeather(curLight.snow,2);
@@ -985,10 +1008,10 @@ index 62c34ea..fe56831 100644
  		void PrepareFogMap();
 diff --git a/PortableDsc/src/GlitterEffect.h b/PortableDsc/src/GlitterEffect.h
 new file mode 100644
-index 0000000..f966532
+index 0000000..ce46622
 --- /dev/null
 +++ b/PortableDsc/src/GlitterEffect.h
-@@ -0,0 +1,375 @@
+@@ -0,0 +1,379 @@
 +#pragma once
 +// First-pass particle effects: billboard quads with a fade curve and a texture sheet.
 +// Field offsets were worked out from version 3 PTCL / version 2 EMIT data, using
@@ -1039,6 +1062,7 @@ index 0000000..f966532
 +		float shape[4] = {};
 +		std::vector<Particle> particles;
 +		std::vector<Key> move[3], turn[3]; // animated position and rotation
++		bool flat = false; // particles lie in a fixed world plane instead of facing the camera
 +	};
 +
 +	struct Effect
@@ -1136,6 +1160,7 @@ index 0000000..f966532
 +		e.life = int(ReadU32(d + 0x04));
 +		e.flags = int(ReadU32(d + 0x10));
 +		e.type = d[0x14] | (d[0x15] << 8);
++		e.flat = (d[0x16] | (d[0x17] << 8)) == 10; // direction: effect rotation
 +		e.interval = ReadF32(d + 0x18);
 +		e.perEmission = ReadF32(d + 0x1C);
 +		e.translation = ReadV3(d + 0x24);
@@ -1233,6 +1258,7 @@ index 0000000..f966532
 +		float u, v, du, dv;
 +		std::uint32_t textureHash;
 +		int blend;
++		bool flat = false;
 +	};
 +
 +	// Frames after its start at which an effect can no longer show anything.
@@ -1357,6 +1383,7 @@ index 0000000..f966532
 +						s.v = (cell / p.splitU) * s.dv;
 +						s.textureHash = p.textureHash;
 +						s.blend = p.blend;
++						s.flat = e.flat;
 +						if (s.color[3] > 0.004f && s.width > 0 && s.height > 0) out.push_back(s);
 +					}
 +				}

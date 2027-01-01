@@ -153,7 +153,7 @@ index 5961b1f..61832f2 100644
          AAudioStream* stream = nullptr;
          int requestedRate, rate, requestedBurst, burst = 0, lastXruns = 0;
 diff --git a/PortableDsc/src/Diva3DPvPlayer.cpp b/PortableDsc/src/Diva3DPvPlayer.cpp
-index 1a63845..f1b5d5b 100644
+index 1a63845..ff209b0 100644
 --- a/PortableDsc/src/Diva3DPvPlayer.cpp
 +++ b/PortableDsc/src/Diva3DPvPlayer.cpp
 @@ -21,6 +21,7 @@
@@ -519,7 +519,7 @@ index 1a63845..f1b5d5b 100644
  			renderer.EndFrame();
  			const auto c3 = kProf ? Clock::now() : Clock::time_point{};
  			if (kProf)
-@@ -4498,14 +4649,217 @@ namespace Comfy::Diva3D
+@@ -4498,14 +4649,223 @@ namespace Comfy::Diva3D
  		return false;
  	}
  
@@ -553,6 +553,12 @@ index 1a63845..f1b5d5b 100644
 +				else resources.assign(bytes, bytes + e.OriginalSize);
 +			}
 +			Glitter::File file = Glitter::ReadEffectFile(effects.data(), effects.size(), names);
++			// Falling and colour curves are used for rain files only, so other songs' effects stay as they were.
++			if (set.size() < 5 || set.compare(set.size() - 5, 5, "_rain") != 0)
++				for (auto& effect : file.effects)
++					for (auto& emitter : effect.emitters)
++						for (auto& particle : emitter.particles)
++							for (int c = 0; c < 3; ++c) { particle.move[c].clear(); particle.tint[c].clear(); }
 +
 +			Glitter::Section root;
 +			if (Glitter::ReadSection(resources.data(), resources.size(), root) && root.Is("DVRS"))
@@ -755,7 +761,7 @@ index a28558b..367ab16 100644
  		bool IsInitialized() const;
  		bool IsLoaded() const;
 diff --git a/PortableDsc/src/Diva3DRenderer.cpp b/PortableDsc/src/Diva3DRenderer.cpp
-index 17df466..1e3cd35 100644
+index 17df466..74515d5 100644
 --- a/PortableDsc/src/Diva3DRenderer.cpp
 +++ b/PortableDsc/src/Diva3DRenderer.cpp
 @@ -402,6 +402,32 @@ namespace Comfy::Diva3D
@@ -816,10 +822,34 @@ index 17df466..1e3cd35 100644
  		if (focusProgram) { gl.DeleteProgram(focusProgram); focusProgram=0; }
  		if (skyBgProgram) { gl.DeleteProgram(skyBgProgram); skyBgProgram = 0; }
  		if (bgVideoProgram) { gl.DeleteProgram(bgVideoProgram); bgVideoProgram = 0; bgVideoFlipLoc = -1; bgVideoOpaqueLoc = -1; bgVideoUvRectLoc = -1; }
-@@ -3693,6 +3730,55 @@ void main() {
+@@ -3693,6 +3730,79 @@ void main() {
  		gpuSet.texById.clear();
  	}
  
++	u32 Diva3DRenderer::UploadParticleTexture(const Comfy::Graphics::Tex& tex)
++	{
++		bool bc5 = false;
++		const u32 id = UploadTexture(tex, bc5);
++		if (!id || tex.MipMapsArray.size() != 1) return id;
++		// Tall, narrow sheets store some tiny mips with too few blocks (2x8 in 16 bytes). Such a level
++		// cannot be uploaded, which leaves the texture incomplete and drawn black: stop before it.
++		using TF = Comfy::Graphics::TextureFormat;
++		int usable = 0;
++		for (const auto& mip : tex.MipMapsArray.front())
++		{
++			const bool small = mip.Format == TF::DXT1 || mip.Format == TF::DXT1a || mip.Format == TF::RGTC1;
++			const bool block = small || mip.Format == TF::DXT3 || mip.Format == TF::DXT5 || mip.Format == TF::RGTC2;
++			if (block && mip.DataSize < size_t((mip.Size.x + 3) / 4) * size_t((mip.Size.y + 3) / 4) * (small ? 8 : 16)) break;
++			++usable;
++		}
++		if (usable > 0 && usable < int(tex.MipMapsArray.front().size()))
++		{
++			glBindTexture(GL_TEXTURE_2D, id);
++			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, usable - 1);
++		}
++		return id;
++	}
++
 +	void Diva3DRenderer::DrawParticles()
 +	{
 +		if (queuedParticles.empty() || !particleProgram) { queuedParticles.clear(); return; }
@@ -872,7 +902,7 @@ index 17df466..1e3cd35 100644
  	void Diva3DRenderer::DrawWeather(const StageParticles& fx,int mode)
  	{
  		const bool farLayer=mode==3;
-@@ -5684,6 +5770,7 @@ void main() {
+@@ -5684,6 +5794,7 @@ void main() {
  		DrawWeather(curLight.rain,1);
  		DrawWeather(curLight.snow,3);
  		DrawWeather(curLight.snow,2);
@@ -881,7 +911,7 @@ index 17df466..1e3cd35 100644
  		glDisable(GL_BLEND);
  		glDisable(GL_CULL_FACE);
 diff --git a/PortableDsc/src/Diva3DRenderer.h b/PortableDsc/src/Diva3DRenderer.h
-index 62c34ea..96693ad 100644
+index 62c34ea..fe56831 100644
 --- a/PortableDsc/src/Diva3DRenderer.h
 +++ b/PortableDsc/src/Diva3DRenderer.h
 @@ -1,6 +1,7 @@
@@ -902,7 +932,7 @@ index 62c34ea..96693ad 100644
 +			queuedParticles = std::move(sprites);
 +			queuedParticleTextures = textures;
 +		}
-+		u32 UploadParticleTexture(const Comfy::Graphics::Tex& tex) { bool bc5 = false; return UploadTexture(tex, bc5); }
++		u32 UploadParticleTexture(const Comfy::Graphics::Tex& tex);
 +
  		bool CaptureRGBA(std::vector<u8>& outRgba, i32& outW, i32& outH) const;
  
@@ -921,10 +951,10 @@ index 62c34ea..96693ad 100644
  		void PrepareFogMap();
 diff --git a/PortableDsc/src/GlitterEffect.h b/PortableDsc/src/GlitterEffect.h
 new file mode 100644
-index 0000000..a2df8eb
+index 0000000..4f8dc78
 --- /dev/null
 +++ b/PortableDsc/src/GlitterEffect.h
-@@ -0,0 +1,348 @@
+@@ -0,0 +1,359 @@
 +#pragma once
 +// First-pass particle effects: billboard quads with a fade curve and a texture sheet.
 +// Field offsets were worked out from version 3 PTCL / version 2 EMIT data, using
@@ -964,6 +994,7 @@ index 0000000..a2df8eb
 +		int blend = 1, splitU = 1, splitV = 1, uvType = 0, uvIndex = 0, uvStep = 0, uvStart = 0, uvEnd = -1;
 +		std::vector<Key> alpha;
 +		std::vector<Key> scale; // size multiplier over the particle's life
++		std::vector<Key> move[3], tint[3]; // position offset and colour multiplier over its life
 +	};
 +
 +	struct Emitter
@@ -1053,6 +1084,11 @@ index 0000000..a2df8eb
 +			{
 +				ReadCurve(child, 9, p.scale);
 +				ReadCurve(child, 13, p.alpha);
++				for (int i = 0; i < 3; ++i)
++				{
++					ReadCurve(child, std::uint32_t(i), p.move[i]);
++					ReadCurve(child, std::uint32_t(10 + i), p.tint[i]);
++				}
 +			}
 +		return p.life > 0 && p.life < 100000 && p.splitU > 0 && p.splitU <= 64 && p.splitV > 0 && p.splitV <= 64;
 +	}
@@ -1244,6 +1280,11 @@ index 0000000..a2df8eb
 +						s.offsetY = (pivot / 3 - 1) * s.height * 0.5f;
 +						s.angle = p.rotation + random.Range(p.rotationRandom) + (p.spin + random.Range(p.spinRandom)) * age;
 +						for (int c = 0; c < 4; ++c) s.color[c] = p.color[c];
++						for (int c = 0; c < 3; ++c)
++							if (!p.tint[c].empty()) s.color[c] *= Sample(p.tint[c], age);
++						if (!p.move[0].empty()) s.position.x += Sample(p.move[0], age);
++						if (!p.move[1].empty()) s.position.y += Sample(p.move[1], age);
++						if (!p.move[2].empty()) s.position.z += Sample(p.move[2], age);
 +						const float fade = std::max(0.0f, Sample(p.alpha, age));
 +						// Above 1 means brighter than the texture, which additive layers can show.
 +						if (p.blend == 2 && fade > 1.0f)

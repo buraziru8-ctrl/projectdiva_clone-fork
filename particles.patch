@@ -153,7 +153,7 @@ index 5961b1f..61832f2 100644
          AAudioStream* stream = nullptr;
          int requestedRate, rate, requestedBurst, burst = 0, lastXruns = 0;
 diff --git a/PortableDsc/src/Diva3DPvPlayer.cpp b/PortableDsc/src/Diva3DPvPlayer.cpp
-index 1a63845..ff209b0 100644
+index 1a63845..6ddc52f 100644
 --- a/PortableDsc/src/Diva3DPvPlayer.cpp
 +++ b/PortableDsc/src/Diva3DPvPlayer.cpp
 @@ -21,6 +21,7 @@
@@ -449,7 +449,18 @@ index 1a63845..ff209b0 100644
  				if (auto loops=stageLoops.find(ToLower(wantedStage));loops!=stageLoops.end()) {
  					for (const auto& name:loops->second) {
  						if (std::any_of(curField->auth3dList.begin(),curField->auth3dList.end(),
-@@ -3621,6 +3748,8 @@ namespace Comfy::Diva3D
+@@ -3468,6 +3595,10 @@ namespace Comfy::Diva3D
+ 				}
+ 				activeTracks.insert(activeTracks.end(),curField->auth3dList.begin(),curField->auth3dList.end());
+ 			}
++			// Effects a field asks for by name still play over the movie (Melt's transformation rings).
++			// Their keys follow the song clock, starting from play_control.begin.
++			if (movieCovers)
++				activeTracks.assign(curField->auth3dList.begin(),curField->auth3dList.end());
+ 			auto resolveAnimTiming = [&](const std::string& name, bool isLoopTrack, double& outStartSec, f32& outStartFrame) {
+ 				if (isLoopTrack) { outStartSec = stageStart; outStartFrame = 0.0f; return; }
+ 				auto itS = cachedAnimStartSec.find(name);
+@@ -3621,6 +3752,8 @@ namespace Comfy::Diva3D
  			}
  			bool drewAetBack = drawLayers(0, !drewMovieBack);
  			renderer.BeginFrame(cam, frameLight, drewAetBack || drewMovieBack);
@@ -458,7 +469,22 @@ index 1a63845..ff209b0 100644
  
  			// Auxiliary geometry can also be referenced by animated AUTH_3D tracks.
  			// It must never occlude the stage in the main camera pass.
-@@ -3805,6 +3934,7 @@ namespace Comfy::Diva3D
+@@ -3776,7 +3909,13 @@ namespace Comfy::Diva3D
+ 					double st = activeFieldStartDsc; f32 sf = 0.0f;
+ 					resolveAnimTiming(an, ti < loopTrackCount, st, sf);
+ 					const auto& anim = stageAnims[itIdx->second];
+-                    collectAnimDraws(anim, sf + static_cast<f32>(std::max(0.0, dscSec-st)*anim.fps));
++                    f32 frame = sf + static_cast<f32>(std::max(0.0, dscSec-st)*anim.fps);
++					if (movieCovers)
++					{
++						frame = static_cast<f32>(dscSec * anim.fps) - anim.beginFrame;
++						if (frame < 0.0f || frame >= anim.durationFrames) continue;
++					}
++					collectAnimDraws(anim, frame);
+ 				}
+ 			}
+ 			else if (pvMeta.fields.empty())
+@@ -3805,6 +3944,7 @@ namespace Comfy::Diva3D
  				for (auto& key:parts->second) {
  					if (animatedStageObjNames.count(key) || auxiliaryMesh(key)) continue;
  					auto ov=objMatOverrides.find(key);
@@ -466,7 +492,7 @@ index 1a63845..ff209b0 100644
  					const GpuObj* objPtr = stageObjByName.at(key);
  					trackStageCol(objPtr, mat4(1), true);
  					renderer.DrawSingleObj(*objPtr,mat4(1),false,nullptr,
-@@ -3813,7 +3943,7 @@ namespace Comfy::Diva3D
+@@ -3813,7 +3953,7 @@ namespace Comfy::Diva3D
  			} else
  			for (const auto& stg : stageSets)
  			{
@@ -475,7 +501,7 @@ index 1a63845..ff209b0 100644
  				if (!wantedStageLow.empty() && stg.cpu && !stg.gpu->objects.empty())
  				{
  					const std::string setLow = ToLower(stg.cpu->Name);
-@@ -4026,6 +4156,18 @@ namespace Comfy::Diva3D
+@@ -4026,6 +4166,18 @@ namespace Comfy::Diva3D
  							}
  						}
  					}
@@ -494,7 +520,7 @@ index 1a63845..ff209b0 100644
  					vec3 pos(0.0f); f32 yaw = 0.0f;
  					for (const auto& mv : dscMikuMoveEvents) if (mv.charaId == ci && mv.dscSec <= time + 1e-5) pos = mv.pos;
  					for (const auto& rv : dscMikuRotEvents) if (rv.charaId == ci && rv.dscSec <= time + 1e-5) yaw = rv.rotYRad;
-@@ -4061,7 +4203,7 @@ namespace Comfy::Diva3D
+@@ -4061,7 +4213,7 @@ namespace Comfy::Diva3D
  					}
  					if (advance && cutWind.scale!=0 && ci==0 && envTraceScene)
  						std::printf("[WIND] %s %.6f %.6f %.6f\n",lightStage.c_str(),windForce.x,windForce.y,windForce.z);
@@ -503,7 +529,7 @@ index 1a63845..ff209b0 100644
  						root, mouthOpen[ci], mouthWide[ci], blinkAmt, expressions.Sample(ci, exprFrame,track,float(frame)), hands, faceClip, motionId);
  				};
  				const auto tick = static_cast<long long>(std::floor(dscSec * 60.0 + 1e-7));
-@@ -4152,6 +4294,15 @@ namespace Comfy::Diva3D
+@@ -4152,6 +4304,15 @@ namespace Comfy::Diva3D
  			}
  
  			const auto c2 = kProf ? Clock::now() : Clock::time_point{};
@@ -519,7 +545,7 @@ index 1a63845..ff209b0 100644
  			renderer.EndFrame();
  			const auto c3 = kProf ? Clock::now() : Clock::time_point{};
  			if (kProf)
-@@ -4498,14 +4649,223 @@ namespace Comfy::Diva3D
+@@ -4498,14 +4659,231 @@ namespace Comfy::Diva3D
  		return false;
  	}
  
@@ -553,12 +579,20 @@ index 1a63845..ff209b0 100644
 +				else resources.assign(bytes, bytes + e.OriginalSize);
 +			}
 +			Glitter::File file = Glitter::ReadEffectFile(effects.data(), effects.size(), names);
-+			// Falling and colour curves are used for rain files only, so other songs' effects stay as they were.
++			// Animation curves are used only where checked, so other effects stay as they were:
++			// falling and colour for rain files, and the sweeping build-up of Melt's rainbow.
 +			if (set.size() < 5 || set.compare(set.size() - 5, 5, "_rain") != 0)
 +				for (auto& effect : file.effects)
++				{
++					const bool rainbow = effect.name == "eff_pv701_c071_200";
 +					for (auto& emitter : effect.emitters)
++					{
++						if (!rainbow)
++							for (int c = 0; c < 3; ++c) { emitter.move[c].clear(); emitter.turn[c].clear(); }
 +						for (auto& particle : emitter.particles)
-+							for (int c = 0; c < 3; ++c) { particle.move[c].clear(); particle.tint[c].clear(); }
++							for (int c = 0; c < 3; ++c) { particle.move[c].clear(); if (!rainbow) particle.tint[c].clear(); }
++					}
++				}
 +
 +			Glitter::Section root;
 +			if (Glitter::ReadSection(resources.data(), resources.size(), root) && root.Is("DVRS"))
@@ -951,10 +985,10 @@ index 62c34ea..fe56831 100644
  		void PrepareFogMap();
 diff --git a/PortableDsc/src/GlitterEffect.h b/PortableDsc/src/GlitterEffect.h
 new file mode 100644
-index 0000000..4f8dc78
+index 0000000..f966532
 --- /dev/null
 +++ b/PortableDsc/src/GlitterEffect.h
-@@ -0,0 +1,359 @@
+@@ -0,0 +1,375 @@
 +#pragma once
 +// First-pass particle effects: billboard quads with a fade curve and a texture sheet.
 +// Field offsets were worked out from version 3 PTCL / version 2 EMIT data, using
@@ -1004,6 +1038,7 @@ index 0000000..4f8dc78
 +		V3 translation, rotation, scale { 1, 1, 1 };
 +		float shape[4] = {};
 +		std::vector<Particle> particles;
++		std::vector<Key> move[3], turn[3]; // animated position and rotation
 +	};
 +
 +	struct Effect
@@ -1110,6 +1145,12 @@ index 0000000..4f8dc78
 +		if (e.type == 1 && s.dataSize >= 0x74) e.shapeFlags = int(ReadU32(d + 0x70));
 +		for (const Section& child : Children(s))
 +		{
++			if (child.Is("ANIM"))
++				for (int i = 0; i < 3; ++i)
++				{
++					ReadCurve(child, std::uint32_t(i), e.move[i]);
++					ReadCurve(child, std::uint32_t(3 + i), e.turn[i]);
++				}
 +			Particle particle;
 +			if (child.Is("PTCL") && ReadParticle(child, particle, textures)) e.particles.push_back(std::move(particle));
 +		}
@@ -1223,6 +1264,15 @@ index 0000000..4f8dc78
 +			{
 +				const float age = since - burst * interval;
 +				if (age < 0 || (burst && burst * interval >= e.life && !(e.flags & 1))) continue;
++				// An animated emitter leaves each burst where it was when it spawned.
++				V3 origin = e.translation, turn = e.rotation;
++				const float born = burst * interval;
++				if (!e.move[0].empty()) origin.x = Sample(e.move[0], born);
++				if (!e.move[1].empty()) origin.y = Sample(e.move[1], born);
++				if (!e.move[2].empty()) origin.z = Sample(e.move[2], born);
++				if (!e.turn[0].empty()) turn.x = Sample(e.turn[0], born);
++				if (!e.turn[1].empty()) turn.y = Sample(e.turn[1], born);
++				if (!e.turn[2].empty()) turn.z = Sample(e.turn[2], born);
 +				for (std::size_t pi = 0; pi < e.particles.size(); ++pi)
 +				{
 +					const Particle& p = e.particles[pi];
@@ -1256,7 +1306,7 @@ index 0000000..4f8dc78
 +						V3 direction = (shapeDirection.x || shapeDirection.z) ? shapeDirection : p.direction;
 +						direction = direction + random.Range(p.directionRandom);
 +						const float length = std::sqrt(direction.x * direction.x + direction.y * direction.y + direction.z * direction.z);
-+						direction = length > 1e-6f ? Rotate(direction * (1.0f / length), e.rotation) : V3 {};
++						direction = length > 1e-6f ? Rotate(direction * (1.0f / length), turn) : V3 {};
 +
 +						const float speed = p.speed + random.Range(p.speedRandom);
 +						const float slow = std::max(0.0f, p.deceleration + random.Range(p.decelerationRandom));
@@ -1265,7 +1315,7 @@ index 0000000..4f8dc78
 +						const V3 acceleration = p.acceleration + random.Range(p.accelerationRandom);
 +
 +						Sprite s;
-+						s.position = effect.translation + e.translation + Rotate(position, e.rotation)
++						s.position = effect.translation + origin + Rotate(position, turn)
 +							+ direction * travelled + acceleration * (age * age / 7200.0f);
 +						s.width = p.scaleX + random.Range(p.scaleRandomX);
 +						s.height = (p.flags & 0x10) ? s.width : p.scaleY + random.Range(p.scaleRandomY);

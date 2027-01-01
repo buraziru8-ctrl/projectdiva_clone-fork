@@ -153,7 +153,7 @@ index 5961b1f..61832f2 100644
          AAudioStream* stream = nullptr;
          int requestedRate, rate, requestedBurst, burst = 0, lastXruns = 0;
 diff --git a/PortableDsc/src/Diva3DPvPlayer.cpp b/PortableDsc/src/Diva3DPvPlayer.cpp
-index 1a63845..87d1e50 100644
+index 1a63845..f1b5d5b 100644
 --- a/PortableDsc/src/Diva3DPvPlayer.cpp
 +++ b/PortableDsc/src/Diva3DPvPlayer.cpp
 @@ -21,6 +21,7 @@
@@ -194,7 +194,7 @@ index 1a63845..87d1e50 100644
 +		size_t particlePeak = 0;
 +		void LoadParticles();
 +		void UnloadParticles();
-+		void QueueParticleFrame(double dscSec);
++		void QueueParticleFrame(double dscSec, double startedAfter = 0.0);
  		bool loaded = false;
  		int currentPvId = -1;
  		std::string lastError;
@@ -503,17 +503,23 @@ index 1a63845..87d1e50 100644
  						root, mouthOpen[ci], mouthWide[ci], blinkAmt, expressions.Sample(ci, exprFrame,track,float(frame)), hands, faceClip, motionId);
  				};
  				const auto tick = static_cast<long long>(std::floor(dscSec * 60.0 + 1e-7));
-@@ -4152,6 +4294,9 @@ namespace Comfy::Diva3D
+@@ -4152,6 +4294,15 @@ namespace Comfy::Diva3D
  			}
  
  			const auto c2 = kProf ? Clock::now() : Clock::time_point{};
 +			// A cue showing the video alone has no stage weather; rain left over from the verse
 +			// would otherwise keep falling across it.
-+			if (!movieOnly) QueueParticleFrame(dscSec);
++			// Over the movie alone, keep only effects cued since it came on: older ones are leftovers of the stage.
++			double movieOnSec = movieStart;
++			for (const auto& cue : movieVisibility) {
++				if (cue.first > dscSec + 1e-4) break;
++				if (cue.second) movieOnSec = cue.first;
++			}
++			QueueParticleFrame(dscSec, movieOnly ? movieOnSec - 0.05 : 0.0);
  			renderer.EndFrame();
  			const auto c3 = kProf ? Clock::now() : Clock::time_point{};
  			if (kProf)
-@@ -4498,14 +4643,217 @@ namespace Comfy::Diva3D
+@@ -4498,14 +4649,217 @@ namespace Comfy::Diva3D
  		return false;
  	}
  
@@ -595,14 +601,14 @@ index 1a63845..87d1e50 100644
 +	}
 +
 +	// Worked out fresh from the song time every frame, so restarts and seeks need no bookkeeping.
-+	void Diva3DPvPlayer::Impl::QueueParticleFrame(double dscSec)
++	void Diva3DPvPlayer::Impl::QueueParticleFrame(double dscSec, double startedAfter)
 +	{
 +		std::vector<Glitter::Sprite> sprites;
 +		if (!particleByName.empty())
 +			for (size_t ei = 0; ei < dscFieldEvents.size(); ++ei)
 +			{
 +				const auto& ev = dscFieldEvents[ei];
-+				if (ev.dscSec > dscSec) continue;
++				if (ev.dscSec > dscSec || ev.dscSec < startedAfter) continue;
 +				const auto field = pvMeta.fields.find(ev.fieldId);
 +				if (field == pvMeta.fields.end() || field->second.playEffects.empty()) continue;
 +				const float frame = static_cast<float>((dscSec - ev.dscSec) * 60.0);

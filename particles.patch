@@ -1065,6 +1065,33 @@ index 62c34ea..ca2cf92 100644
  		bool fogMapReady=false;
  		void DrawWeather(const StageParticles& particles, int mode);
  		void PrepareFogMap();
+diff --git a/PortableDsc/src/DivaMotion.h b/PortableDsc/src/DivaMotion.h
+index 2293cb1..cedbff5 100644
+--- a/PortableDsc/src/DivaMotion.h
++++ b/PortableDsc/src/DivaMotion.h
+@@ -879,10 +879,12 @@ namespace Comfy::Diva3D
+ 			bool isHair = false;
+ 			bool chest = false;
+ 			bool bodyContacts = true;
++            bool hairBody = false; // long hair that collides with the body
+             void ConfigureBodyContacts(const std::string& prefix) {
+                 bodyContacts = !isHair || skirt || prefix.find("hat") != std::string::npos ||
+                     prefix.find("mimi") != std::string::npos || prefix.find("sode") != std::string::npos;
+-                if (!bodyContacts) param.colis.clear();
++                hairBody = !bodyContacts && restBindWorld.size() >= 8;
++                if (!bodyContacts && !hairBody) param.colis.clear();
+             }
+ 			mat4 forceFrame = mat4(1);
+ 			mat4 initialFrame = mat4(1);
+@@ -2246,7 +2248,7 @@ namespace Comfy::Diva3D
+ 		void ResolveBoneCollisions(vec3& pos, f32 nodeRadius, const OsageChain& chain, size_t nodeIdx,
+ 			const vec3* segStart = nullptr, bool isSkirt = false, const vec3* prevPos = nullptr) const
+ 		{
+-			if (!chain.bodyContacts) {
++			if (!chain.bodyContacts && !chain.hairBody) {
+                 ResolveStageCollisions(pos, nodeRadius, prevPos);
+                 return;
+             }
 diff --git a/PortableDsc/src/GlitterEffect.h b/PortableDsc/src/GlitterEffect.h
 new file mode 100644
 index 0000000..066dedb
